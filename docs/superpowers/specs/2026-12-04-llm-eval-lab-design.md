@@ -24,7 +24,9 @@ alimenter la VT, que je valide avant qu'ils y entrent.
 **Objectifs**
 
 - Pipeline agnostique au modèle et au prompt : un candidat se déclare en configuration, sans
-  code.
+  code. Les candidats couvrent les **modèles frontière en API** et les **petits modèles locaux**
+  (Ollama, via le fournisseur compatible OpenAI de pydantic-ai) : comparer « petit modèle local
+  + harnais » à « modèle frontière » est un cas d'usage visé.
 - Traçage des tokens (entrée, sortie, cache) et du coût par cas, par candidat, par run.
 - Évaluation de la qualité : critères qualitatifs via LLM juge (majorité des tâches),
   critères déterministes quand la tâche le permet.
@@ -52,7 +54,9 @@ alimenter la VT, que je valide avant qu'ils y entrent.
 - Des scores présentés comme fiables sans incertitude ni vérification du juge.
 - Un framework maison qui réimplémente ce que pydantic-evals / pydantic-ai / OpenTelemetry
   font déjà : l'apprentissage porte sur ces outils.
-- Des données personnelles de conversations qui fuient dans git ou vers un service tiers.
+- Des données personnelles de conversations qui fuient dans git. (L'envoi aux API des
+  fournisseurs de modèles pour l'extraction, les candidats et le juge est **accepté** par
+  l'utilisateur.)
 
 ## 3. Contraintes
 
@@ -158,6 +162,8 @@ runs/                    # rapports sérialisés (hors git)
 
 - `Agent.instrument_all()` (ou équivalent) + exporteur OTLP vers Langfuse ; chaque run porte des
   attributs : candidat, hash de la VT, id de run.
+- Pour un modèle local, le coût monétaire est nul : le rapport montre alors tokens et latence
+  (et le matériel utilisé en métadonnée du run), pas un faux coût.
 - Les tokens et le coût du rapport viennent de l'usage pydantic-ai (`RunUsage`) + `genai-prices`
   ; Langfuse sert à l'exploration, pas de source de vérité pour le rapport (le rapport doit
   marcher hors-ligne, sans Langfuse).
@@ -191,8 +197,8 @@ Deux temps, sur un **modèle de conversation interne commun** :
    dans une file (`pending/` en YAML) que je relis : accepter / éditer / rejeter via une
    commande CLI. (Alternative à étudier : files d'annotation Langfuse.)
 4. **Confidentialité** : conversations brutes et cas candidats hors git (`data/` ignoré) ; une
-   étape d'anonymisation (règles + LLM) avant qu'un cas devienne versionnable ; l'extraction se
-   fait avec un modèle choisi explicitement par moi.
+   étape d'anonymisation (règles + LLM) avant qu'un cas devienne versionnable. Les API cloud sont
+   autorisées pour l'extraction (décision utilisateur) : pas de contrainte « modèle local ».
 5. **Déduplication** : éviter des quasi-doublons dans la VT (similarité d'embeddings ou simple
    hash normalisé — au choix du constructeur).
 
@@ -212,7 +218,9 @@ eval-lab judge-check <tâche>          # accord juge/humain
 ## 8. Ce qui est décidé, et ce qui est laissé au constructeur
 
 **Décidé par l'utilisateur** : objectifs (§1), approche A, harnais = collection de skills
-chargée localement en priorité, sources de conversation (claude.ai puis Claude Code), cas
+chargée localement en priorité (aucun harnais concret à comparer pour l'instant : la v1 garde des
+harnais sans outils), comparaison frontière vs petits modèles locaux, API cloud acceptées pour
+les conversations, sources de conversation (claude.ai puis Claude Code), cas
 autonomes d'abord puis agentiques (format extensible), évaluation mixte LLM juge + déterministe.
 
 **Mes propositions (à valider)** : nom du repo `llm-eval-lab` / paquet `eval_lab` ; Langfuse
@@ -238,7 +246,8 @@ suffisent en v1), mise en forme des rapports.
 ## 9. Étapes suggérées
 
 1. Générer le repo depuis le template, CI verte.
-2. Exécution minimale : 1 tâche, VT écrite à la main, 2 candidats sans harnais, évaluateurs
+2. Exécution minimale : 1 tâche, VT écrite à la main, 2 candidats sans harnais (un modèle API, un
+   modèle Ollama local), évaluateurs
    déterministes, rapport console avec tokens/coût.
 3. LLM juge + grille de critères + méta-évaluation.
 4. Harnais de skills (`pydantic-ai-harness`).
