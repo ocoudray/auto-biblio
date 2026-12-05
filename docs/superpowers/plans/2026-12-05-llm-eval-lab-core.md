@@ -33,7 +33,12 @@ conversations (plan 3).
 - `make check` vert à la fin de chaque tâche.
 - Les données (`runs/`, `data/`) sont ignorées par git.
 - Le juge rend **pass/fail par critère + justification** ; son coût est compté à part de celui
-  des candidats.
+  des candidats. C'est le `LLMJudge` **standard** de pydantic-evals (prompt, `GradingOutput`),
+  enveloppé pour mesurer son usage — jamais un prompt de juge réécrit.
+- **Monitoring systématique et natif de chaque requête** (candidats **et** juge) : tokens
+  `input`, `cache_read`, `cache_write`, `output`, durée de la requête et coût, lus dans les
+  champs natifs de pydantic-ai (`ModelResponse.usage: RequestUsage`, `ModelResponse.duration`,
+  `ModelResponse.cost()`). Aucun comptage ni chronométrage maison.
 - `compare` refuse des runs sur des versions de VT différentes.
 - Modèle local (`pricing: local`) : coût 0, jamais de faux prix ; modèle API dont le prix est
   introuvable : coût `None`, affiché `n/a`.
@@ -168,15 +173,26 @@ conversations (plan 3).
 
 **Files:**
 - Create: `src/eval_lab/domain/usage.py`, `src/eval_lab/execution/__init__.py`,
-  `src/eval_lab/execution/candidate_task.py`
-- Test: `tests/domain/test_usage.py`, `tests/execution/test_candidate_task.py`
+  `src/eval_lab/execution/metering.py`, `src/eval_lab/execution/candidate_task.py`
+- Test: `tests/domain/test_usage.py`, `tests/execution/test_metering.py`,
+  `tests/execution/test_candidate_task.py`
 
 **Interfaces:**
 - Consumes: `CandidateSpec`, `TaskDefinition`.
 - Produces:
+  - `domain.usage.RequestRecord(BaseModel, frozen)` : une requête modèle —
+    `model: str`, `input_tokens: int`, `cache_read_tokens: int`, `cache_write_tokens: int`,
+    `output_tokens: int`, `duration_s: float | None`, `cost_usd: float | None`.
   - `domain.usage.UsageTotals(BaseModel, frozen)` : `requests: int = 0`, `input_tokens: int = 0`,
-    `output_tokens: int = 0`, `cache_read_tokens: int = 0`, `cost_usd: float | None = 0.0` ;
-    `__add__` (coût `None` absorbant : `None + x = None`).
+    `cache_read_tokens: int = 0`, `cache_write_tokens: int = 0`, `output_tokens: int = 0`,
+    `model_time_s: float = 0.0`, `cost_usd: float | None = 0.0` ; `__add__` (coût `None`
+    absorbant : `None + x = None`) ; `from_requests(records: Iterable[RequestRecord]) -> UsageTotals`.
+  - `execution.metering.requests_from_messages(messages: Sequence[ModelMessage], pricing: Pricing) -> tuple[RequestRecord, ...]` :
+    une entrée par `ModelResponse`, champs copiés de `response.usage` (`input_tokens`,
+    `cache_read_tokens`, `cache_write_tokens`, `output_tokens`), `duration_s =
+    response.duration.total_seconds()` si présent sinon `None`, `cost_usd = response_cost(...)`,
+    `model = response.model_name`. Fichier `src/eval_lab/execution/metering.py`, partagé avec le
+    juge (tâche 4).
   - `execution.candidate_task.ModelFactory = Callable[[CandidateSpec], Model | str]` ; défaut
     `default_model_factory(spec) -> str` qui renvoie `spec.model`. Les tests injectent un
     `TestModel` / `FunctionModel`.
@@ -186,17 +202,24 @@ conversations (plan 3).
   - `execution.candidate_task.build_candidate_task(spec: CandidateSpec, task: TaskDefinition[I, O], model_factory: ModelFactory = default_model_factory) -> Callable[[I], Awaitable[O]]` :
     construit un `Agent(model, output_type=task.output_type, instructions=spec.system_prompt, model_settings=spec.model_settings)`.
     Chaque appel rend l'entrée (`str` telle quelle, `BaseModel` → `model_dump_json()`), applique
-    `spec.render_prompt`, lance `agent.run`, puis appelle `increment_eval_metric` pour
-    `requests`, `input_tokens`, `output_tokens`, `cache_read_tokens` et `cost_usd` (somme des
-    `response_cost` des `ModelResponse` de `result.all_messages()`) ; si un coût est `None`,
-    `set_eval_attribute("cost_unknown", True)` au lieu d'incrémenter `cost_usd`.
+    `spec.render_prompt`, lance `agent.run` dans `capture_run_messages()` (pour mesurer aussi
+    les requêtes d'un appel qui échoue), puis : `set_eval_attribute("requests", [r.model_dump() for r in records])`
+    et `increment_eval_metric` pour chaque champ de `UsageTotals.from_requests(records)` ; si un
+    coût est `None`, `set_eval_attribute("cost_unknown", True)` au lieu d'incrémenter `cost_usd`.
 
 - [ ] **Step 1: Tests qui échouent**
   - `test_usage_totals_add_and_none_cost_absorbs`.
   - `test_candidate_task_returns_model_output` : `TestModel(custom_output_text="Paris")`, sortie
     `"Paris"`.
   - `test_candidate_task_records_token_metrics` : exécuté via un `Dataset` d'un cas →
-    `report.cases[0].metrics["input_tokens"] > 0` et `"requests" == 1`.
+    `report.cases[0].metrics["input_tokens"] > 0`, `"requests" == 1`, et l'attribut `requests`
+    contient une entrée avec `duration_s` non `None`.
+  - `test_requests_from_messages_copies_native_fields` : `ModelResponse` construite avec
+    `usage=RequestUsage(input_tokens=100, cache_read_tokens=40, cache_write_tokens=10, output_tokens=20)`
+    et `duration=timedelta(milliseconds=1500)` → `RequestRecord` aux mêmes valeurs,
+    `duration_s == 1.5` ; `duration=None` → `duration_s is None`.
+  - `test_multi_request_run_has_one_record_per_response` : `FunctionModel` qui appelle un outil
+    puis répond → 2 `RequestRecord`, `UsageTotals.requests == 2`.
   - `test_prompt_template_applied` : `FunctionModel` qui capture le prompt reçu → contient
     `"Q: France"` pour template `"Q: ${input}"`.
   - `test_local_pricing_costs_zero` ; `test_unknown_api_price_gives_none` (réponse avec
@@ -216,26 +239,31 @@ conversations (plan 3).
 **Interfaces:**
 - Consumes: `Criterion`, `UsageTotals`, `response_cost`, `ModelFactory`.
 - Produces:
-  - `judge.Verdict(BaseModel, frozen)` : `passed: bool`, `reason: str`.
   - `judge.JudgeMeter` : accumulateur mutable (pas un modèle de données — un compteur partagé)
-    avec `add(usage: UsageTotals) -> None` et propriété `total: UsageTotals`. Un seul par run,
-    pour séparer le coût du juge de celui des candidats.
+    avec `add(records: Iterable[RequestRecord]) -> None`, propriétés `requests: tuple[RequestRecord, ...]`
+    et `total: UsageTotals`. Un seul par run, pour séparer l'usage du juge de celui des candidats.
   - `judge.CriterionJudge(Evaluator[Any, Any, Any])` (dataclass) : `criterion: Criterion`,
-    `agent: Agent[None, Verdict]`, `meter: JudgeMeter`. `evaluate` envoie au juge la
-    description de la tâche, le critère, l'entrée, la sortie et, si présente, la sortie attendue ;
-    renvoie `EvaluationReason(value=verdict.passed, reason=verdict.reason)` ; nom d'évaluateur
-    `judge:<criterion.name>` (via `get_default_evaluation_name`).
-    Pourquoi pas `LLMJudge` : il ne rend pas l'usage du juge, nécessaire pour compter son coût à part.
+    `inner: LLMJudge`, `meter: JudgeMeter`. **Enveloppe le `LLMJudge` standard** :
+    `inner = LLMJudge(rubric=criterion.description, model=judge_model, include_input=True,
+    include_expected_output=True, score=False, assertion=OutputConfig(evaluation_name=f"judge:{criterion.name}", include_reason=True))`.
+    `evaluate(ctx)` appelle `await self.inner.evaluate(ctx)` dans `capture_run_messages()`, passe
+    les messages capturés à `requests_from_messages(..., pricing="api")` puis à `meter.add`, et
+    renvoie tel quel le résultat de `inner`. Le prompt et le format de sortie (`GradingOutput` :
+    `reason`, `pass`) sont ceux de pydantic-evals ; rien n'est réécrit.
   - `judge.build_judges(task: TaskDefinition, judge_model: Model | str, meter: JudgeMeter) -> list[CriterionJudge]`
-    (un par critère, un seul `Agent` partagé, `pricing="api"` pour le coût).
+    (un par critère).
   - Une sortie de juge invalide lève dans `evaluate` ; pydantic-evals l'enregistre dans
     `evaluator_failures` du cas, sans arrêter le run (Review Focus 5).
 
 - [ ] **Step 1: Tests qui échouent**
-  - `test_judge_pass_and_reason` : `TestModel(custom_output_args={"passed": True, "reason": "ok"})`
+  - `test_judge_pass_and_reason` : `TestModel(custom_output_args={"reason": "ok", "pass": True, "score": 1.0})`
     → assertion `judge:concise` vraie, raison `"ok"`.
+  - `test_judge_result_identical_to_plain_llmjudge` : même `TestModel`, même contexte → le
+    résultat de `CriterionJudge` égale celui d'un `LLMJudge` nu configuré pareil (garantit qu'on
+    reste sur l'implémentation standard).
   - `test_judge_usage_goes_to_meter_not_case_metrics` : après évaluation, `meter.total.requests
-    == 1` et la métrique `requests` du cas ne compte que l'appel du candidat.
+    == 1`, `meter.requests[0]` porte tokens et `duration_s`, et la métrique `requests` du cas ne
+    compte que l'appel du candidat.
   - `test_invalid_judge_output_is_an_evaluator_failure` : `FunctionModel` renvoyant du texte non
     conforme → `len(case.evaluator_failures) == 1`, les autres assertions présentes.
   - `test_one_judge_per_criterion`.
@@ -258,14 +286,15 @@ conversations (plan 3).
 - Produces:
   - `records.CaseRecord(BaseModel, frozen)` : `case: str` (nom source, sans suffixe de
     répétition), `repeat_index: int`, `succeeded: bool`, `error: str | None`,
-    `assertions: dict[str, bool]`, `evaluator_failures: int`, `usage: UsageTotals`,
-    `duration_s: float` ; propriété `quality: float` = part d'assertions vraies (0.0 si
+    `assertions: dict[str, bool]`, `evaluator_failures: int`, `requests: tuple[RequestRecord, ...]`,
+    `usage: UsageTotals` (= `UsageTotals.from_requests(requests)`), `duration_s: float` (durée
+    totale du cas, `task_duration` de pydantic-evals) ; propriété `quality: float` = part d'assertions vraies (0.0 si
     `succeeded` est faux ou s'il n'y a aucune assertion et que le cas a échoué ; 1.0 s'il n'y a
     aucune assertion et que le cas a réussi).
   - `records.RunRecord(BaseModel, frozen)` : `run_id: str` (`<tâche>-<candidat>-<horodatage UTC compact>`),
     `task: str`, `dataset_hash: str`, `candidate: CandidateSpec`, `candidate_hash: str`,
     `judge_model: str | None`, `repeat: int`, `started_at: datetime`, `cases: tuple[CaseRecord, ...]`,
-    `judge_usage: UsageTotals`.
+    `judge_requests: tuple[RequestRecord, ...]`, `judge_usage: UsageTotals`.
   - `runner.run_benchmark(task: LoadedTask, candidate: CandidateSpec, *, repeat: int, judge_model: str | None, model_factory: ModelFactory = default_model_factory, judge_model_factory: Callable[[str], Model | str] = lambda m: m, clock: Callable[[], datetime]) -> RunRecord` :
     ajoute au dataset les évaluateurs de `task.definition.evaluators` et les juges (si
     `judge_model` et des critères), lance `dataset.evaluate(..., repeat=repeat, progress=False)`,
@@ -283,6 +312,8 @@ conversations (plan 3).
     entrée → run complet, ce cas `succeeded=False`, `quality == 0.0`, `error` non vide.
   - `test_no_judge_without_judge_model`.
   - `test_judge_usage_separated` : `judge_usage.requests == nb cas × nb critères`.
+  - `test_failed_case_still_records_its_requests` : le candidat fait une requête puis lève →
+    `CaseRecord.requests` contient cette requête (tokens dépensés pour rien = coût réel).
   - `test_store_roundtrip` et `test_load_missing_run_raises`.
 - [ ] **Step 2:** Tests → FAIL.
 - [ ] **Step 3:** Implémenter.
@@ -335,8 +366,11 @@ conversations (plan 3).
   - `comparison.CandidateSummary(BaseModel, frozen)` : `candidate: str`, `run_id: str`,
     `quality: Interval` (sur la qualité moyenne **par cas**, répétitions moyennées),
     `pass_rates: dict[str, float]` (par assertion), `failed_cases: int`,
-    `evaluator_failures: int`, `usage: UsageTotals` (somme), `cost_per_case_usd: float | None`,
-    `latency_p50_s: float`, `latency_p95_s: float`, `on_pareto_front: bool`.
+    `evaluator_failures: int`, `usage: UsageTotals` (somme), `usage_per_case: UsageTotals`
+    (moyenne), `cost_per_case_usd: float | None`, `case_latency_p50_s: float`,
+    `case_latency_p95_s: float`, `request_latency_p50_s: float | None`,
+    `request_latency_p95_s: float | None` (sur toutes les `RequestRecord` à durée connue ;
+    `None` si aucune), `requests_without_duration: int`, `on_pareto_front: bool`.
   - `comparison.Comparison(BaseModel, frozen)` : `task: str`, `dataset_hash: str`,
     `summaries: tuple[CandidateSummary, ...]` (triées par qualité moyenne décroissante),
     `paired_vs_best: dict[str, Interval]` (différence de qualité de chaque candidat vs le
@@ -347,9 +381,11 @@ conversations (plan 3).
     (≥ 1 run ; Pareto sur `(qualité moyenne, coût par cas)`, en excluant du front les candidats à
     coût `None`).
   - `reporting.console.render_comparison(comparison: Comparison, console: rich.console.Console) -> None` :
-    tableau candidat × (qualité [IC], Δ vs meilleur [IC], tokens in/out, coût/cas ou `n/a`,
-    p50/p95, échecs, ★ si sur le front) ; tableau des différences de configuration ; ligne coût
-    du juge ; avertissement si `judge_validated` n'est pas `True`.
+    tableau qualité (qualité [IC], Δ vs meilleur [IC], échecs, ★ si sur le front) et tableau
+    **consommation** par candidat **et une ligne pour le juge** : requêtes, tokens input /
+    cache read / cache write / output (total et par cas), coût total et par cas (`n/a` si
+    inconnu), latence des requêtes p50/p95, latence des cas p50/p95 ; tableau des différences
+    de configuration ; avertissement si `judge_validated` n'est pas `True`.
   - `reporting.markdown.comparison_to_markdown(comparison: Comparison) -> str` : mêmes contenus.
 
 - [ ] **Step 1: Tests qui échouent** (runs construits avec des builders dans `tests/builders.py`)
@@ -357,6 +393,10 @@ conversations (plan 3).
   - `test_summaries_sorted_by_quality` ; `test_pareto_flag` ; `test_unknown_cost_not_on_front_and_shown_na`.
   - `test_config_differences_only_lists_differing_fields` (seul `model` diffère → une entrée).
   - `test_repeats_are_averaged_per_case_before_ci`.
+  - `test_usage_columns_include_cache_and_request_latency` : runs avec `cache_read_tokens` et
+    `cache_write_tokens` non nuls et durées de requêtes connues → résumé et rendu console
+    contiennent ces quatre compteurs et les p50/p95 de requêtes ; une requête sans durée est
+    comptée dans `requests_without_duration`, pas dans les percentiles.
   - `test_console_warns_when_judge_not_validated` (capture `Console(record=True)`, texte contient
     l'avertissement) ; `test_markdown_contains_table_rows_for_each_candidate`.
 - [ ] **Step 2:** → FAIL. **Step 3:** implémenter. **Step 4:** → PASS, `make check` vert.
