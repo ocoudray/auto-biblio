@@ -274,7 +274,11 @@ def test_pick_without_triage(triage_dir: Path) -> None:
 def test_pick_reports_a_failed_model(triage_dir: Path) -> None:
     where = ["--data-dir", str(triage_dir)]
     runner.invoke(app_with(), ["triage", *where])
-    failing = replace(services(), model_runner=lambda _s: PipelineRunner({"test:m": {"pick"}}))
+
+    def runner_down(_settings: Settings) -> PipelineRunner:
+        return PipelineRunner({"test:m": {"pick"}})
+
+    failing = replace(services(), model_runner=runner_down)
     app = create_app(factory_of(), clock=lambda: NOW, services=failing, http_client=offline)
     result = runner.invoke(app, ["pick", *where])
     assert result.exit_code == 6
