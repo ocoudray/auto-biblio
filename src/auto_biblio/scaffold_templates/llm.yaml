@@ -24,7 +24,8 @@
 # min_interval_s spaces the calls to a model to stay under its per-minute caps (requests, or
 # tokens for Gemma). A call refused by a rate limit or an overloaded provider is retried up
 # to max_retries times (default 2), unless the daily quota is spent; then the next model of
-# the chain takes over.
+# the chain takes over. A call left without an answer for timeout_s (default 240) is retried
+# in the same way.
 models:
   flash-lite:
     id: google:gemini-3.5-flash-lite

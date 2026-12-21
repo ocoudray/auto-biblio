@@ -31,6 +31,11 @@ class ModelSpec(BaseModel):
     """Minimum delay between two calls to this model (free tiers cap requests per minute)."""
     max_retries: int = Field(default=2, ge=0)
     """Retries of a call refused by a transient provider error before the chain moves on."""
+    timeout_s: float = Field(default=240.0, gt=0.0)
+    """Longest wait for an answer, after which the call counts as a transient provider error.
+
+    pydantic-ai lets a Google call hang for 20 minutes: an overloaded model would use up the job.
+    """
     tpm: int | None = Field(default=None, ge=1)
     """Tokens per minute the model accepts, if capped; larger calls skip the model."""
 

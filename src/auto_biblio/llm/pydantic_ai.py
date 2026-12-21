@@ -101,7 +101,8 @@ class PydanticAIRunner:
 
         Raises:
             ProviderQuotaError: On HTTP 429.
-            ProviderUnavailableError: On any other provider or network failure.
+            ProviderUnavailableError: On any other provider or network failure,
+                including no answer within the timeout of the model.
             LLMOutputInvalidError: If the output does not parse or fails the task validation.
         """
         # retries=0: validation retries are driven by ModelChain, which records them.
@@ -113,7 +114,10 @@ class PydanticAIRunner:
         )
         try:
             result = agent.run_sync(
-                task.user_prompt, model_settings=ModelSettings(max_tokens=spec.max_output_tokens)
+                task.user_prompt,
+                model_settings=ModelSettings(
+                    max_tokens=spec.max_output_tokens, timeout=spec.timeout_s
+                ),
             )
         except ModelHTTPError as exc:
             raise _http_error(exc, spec.id) from exc
