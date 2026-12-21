@@ -154,6 +154,12 @@ def test_weekly_builds_and_deploys_the_site_before_the_digest(tmp_path: Path) ->
     assert "inputs.dry_run" in str(steps["Keep the dry-run site"]["if"])
 
 
+def test_weekly_analysis_cannot_use_up_the_time_of_the_job(tmp_path: Path) -> None:
+    analyze = weekly_steps(tmp_path)["Analyze"]
+    assert analyze["timeout-minutes"] == 30
+    assert analyze["continue-on-error"] is True
+
+
 def test_weekly_fails_the_run_after_a_site_failure(tmp_path: Path) -> None:
     steps = weekly_steps(tmp_path)
     assert list(steps)[-1] == "Report a site failure"

@@ -36,3 +36,13 @@ pushing, and retries up to three times: a pull request merged while a run is goi
 page, typically) no longer makes the run lose its state. Replace the `Commit state` step of
 `daily.yml` and `weekly.yml` by the one `auto-biblio init /tmp/fresh` writes, and pin
 `@v0.7.1`.
+
+## Unreleased
+
+An overloaded provider could leave a call hanging for up to 20 minutes, until the weekly job
+hit its own limit and lost the triage and the digest.
+
+- A call is now given up after `timeout_s` seconds (default 240), then retried like any other
+  provider failure. The setting is optional, per model, in `config/llm.yaml`.
+- The `Analyze` step stops after 30 minutes and the digest is sent without the missing notes.
+  Add `timeout-minutes: 30` to this step of `weekly.yml`.

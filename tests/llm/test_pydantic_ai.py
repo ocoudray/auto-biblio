@@ -1,3 +1,6 @@
+import socket
+import time
+
 import httpx
 import pytest
 from pydantic import BaseModel
@@ -5,7 +8,9 @@ from pydantic_ai.exceptions import ModelAPIError, ModelHTTPError
 from pydantic_ai.messages import ModelMessage, ModelResponse
 from pydantic_ai.models import Model
 from pydantic_ai.models.function import AgentInfo, FunctionModel
+from pydantic_ai.models.google import GoogleModel
 from pydantic_ai.models.test import TestModel
+from pydantic_ai.providers.google import GoogleProvider
 
 from auto_biblio.domain.errors import (
     LLMOutputInvalidError,
@@ -130,3 +135,30 @@ def test_runner_flags_a_client_error_as_lasting() -> None:
     with pytest.raises(ProviderUnavailableError, match="HTTP 404") as excinfo:
         runner(raising(ModelHTTPError(404, "m", body))).run(task(), SPEC)
     assert not excinfo.value.transient
+
+
+def test_runner_limits_the_duration_of_a_call() -> None:
+    seen: list[object] = []
+    reason = "timed out"
+
+    def respond(_messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        seen.append((info.model_settings or {}).get("timeout"))
+        raise ModelAPIError(model_name="m", message=reason)
+
+    spec = SPEC.model_copy(update={"timeout_s": 12.5})
+    with pytest.raises(ProviderUnavailableError) as excinfo:
+        runner(FunctionModel(respond)).run(task(), spec)
+    assert seen == [12.5]
+    assert excinfo.value.transient
+
+
+def test_runner_gives_up_on_a_provider_that_never_answers() -> None:
+    """The real Google client, against a server that accepts the call and stays silent."""
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        url = f"http://127.0.0.1:{server.getsockname()[1]}"
+        model = GoogleModel("m", provider=GoogleProvider(api_key="test", base_url=url))
+        spec = SPEC.model_copy(update={"timeout_s": 0.2})
+        started = time.monotonic()
+        with pytest.raises(ProviderUnavailableError):
+            runner(model).run(task(), spec)
+    assert time.monotonic() - started < 10

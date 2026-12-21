@@ -51,6 +51,8 @@ jobs:
         run: auto-biblio triage $${WEEK:+--week "$$WEEK"}
       - name: Analyze
         # A failed analysis must not block the digest: it is sent without the new notes.
+        # Neither must a slow one: past its limit, the time left goes to the next steps.
+        timeout-minutes: 30
         continue-on-error: true
         run: auto-biblio analyze $${WEEK:+--week "$$WEEK"}
       - name: Wiki link
