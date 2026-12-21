@@ -7,6 +7,7 @@ from auto_biblio.domain.analysis import AnalysisRun
 from auto_biblio.domain.errors import TriageRunMissingError
 from auto_biblio.domain.ids import ItemId
 from auto_biblio.domain.kb.changelog import ChangelogEntry, NoteChange
+from auto_biblio.domain.picks import PickRun
 from auto_biblio.domain.triage import ScoredItem
 from auto_biblio.publish import Mail
 from auto_biblio.repo_config.profile import Profile
@@ -14,6 +15,7 @@ from auto_biblio.stages.digest import DigestStage
 from auto_biblio.store.analysis import AnalysisStore
 from auto_biblio.store.items import ItemStore
 from auto_biblio.store.kb import KBStore
+from auto_biblio.store.picks import PickStore
 from auto_biblio.store.runs import RunStore
 from auto_biblio.store.triage import TriageStore
 
@@ -164,3 +166,71 @@ def test_digest_links_to_the_site(tmp_path: Path) -> None:
 
 def test_digest_without_site_has_no_online_link(tmp_path: Path) -> None:
     assert "Voir en ligne" not in with_kb(tmp_path, analysis=True).run().html
+
+
+def with_picks(tmp_path: Path, *picked: str) -> DigestStage:
+    with_kb(tmp_path, analysis=True)  # seeds the journals and the note
+    picks = PickStore(tmp_path)
+    picks.write(
+        PickRun.model_validate(
+            {
+                "week": "2026-W41",
+                "run_id": "r",
+                "generated_at": NOW,
+                "picks": [
+                    {"item_id": i, "reason": "Méthode réutilisable.", "caveat": "Un seul jeu."}
+                    for i in picked
+                ],
+                "passed_over": "Surtout des versions mineures.",
+                "usage": {
+                    "role": "pick",
+                    "model_id": "claude-agent:opus",
+                    "input_tokens": 1000,
+                    "output_tokens": 100,
+                    "cost_usd": 0,
+                    "cached": False,
+                },
+                "degradations": ["fallback pick: x"],
+            }
+        )
+    )
+    return DigestStage(
+        TriageStore(tmp_path),
+        ItemStore.open(tmp_path),
+        RunStore(tmp_path),
+        PROFILE,
+        sender=Outbox(),
+        repo="me/data",
+        to="me@example.com",
+        clock=lambda: NOW,
+        kb=KBStore.open(tmp_path / "kb"),
+        analyses=AnalysisStore(tmp_path),
+        site_url="https://v.pages.dev/",
+        picks=picks,
+    )
+
+
+def test_digest_only_shows_the_picks(tmp_path: Path) -> None:
+    mail = with_picks(tmp_path, "arxiv:2410.12345").run()
+    for body in (mail.html, mail.text):
+        assert "Agent harness" in body
+        assert "À lire cette semaine" in body
+        assert "Méthode réutilisable." in body
+        assert "Réserve : Un seul jeu." in body
+        assert "Analyse : Worth it." in body
+        assert "Surtout des versions mineures." in body
+        assert "claude-agent:opus" in body
+        assert "0 autre(s) dans la base" in body
+        assert "fallback pick: x" in body
+        assert "1100 tokens" in body
+    assert "https://v.pages.dev/notes/papers/arxiv-2410.12345/" in mail.html
+    assert "Évolutions de la base" not in mail.html
+    assert "déjà connu" in mail.html
+
+
+def test_digest_of_a_week_without_picks(tmp_path: Path) -> None:
+    mail = with_picks(tmp_path).run()
+    for body in (mail.html, mail.text):
+        assert "d'incontournable cette semaine" in body
+        assert "1 autre(s) dans la base" in body
+        assert "Agent harness" not in body

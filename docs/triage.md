@@ -58,6 +58,34 @@ The triage puts every item on comparable scales before combining anything.
 5. At most `per_theme_max` items per theme and `selected` in total; a quiet week gives a
    shorter digest, never a padded one.
 
+## Reading committee
+
+`auto-biblio pick` runs after the triage and chooses **0 to `max_picks`** items (3 by default,
+in `config/analysis.yaml`) among the selection, with a reason and a caveat for each. The mail
+then only shows these picks; the rest of the selection stays in the knowledge base and in the
+online digest. The picks are also the items `analyze` reads in full.
+
+The model sees the abstracts of the selection and the reader's latest 40 reactions with their
+comments, so a comment changes the choices from the following week, long before there are
+enough labels to train a scoring.
+
+The journal is `state/picks/<ISO week>.json`. If the step fails, the digest shows the whole
+selection and the `deep_count` best items are read in full, as without a committee.
+
+## Claude subscription
+
+A model id `claude-agent:<model>` runs through [Claude Code](https://code.claude.com/docs/en/headless)
+with the token of a Claude Pro or Max plan instead of an API key:
+
+1. Run `claude setup-token` on your machine; the token is valid for one year.
+2. Save it as the `CLAUDE_CODE_OAUTH_TOKEN` secret of the data repository.
+
+Calls draw on the usage limits of the plan, shared with your other uses of Claude, and are
+counted as free in `llm.yaml`. Without the token, or once a limit is reached, the next model
+of the chain takes over, and the digest names the model that made the picks. Claude Code runs
+in an empty directory without any tool, setting or MCP server, and receives no other secret:
+an instruction hidden in an article has nothing to act with.
+
 ## LLM, budget and degradation
 
 `config/llm.yaml` lists the models, the chain tried for each role and the weekly budget
@@ -76,14 +104,16 @@ exceeds its budget. When the budget runs out, the remaining items are kept unver
 
 ## Feedback and learning
 
-Each digest line has 👍 / 👎 links that open a prefilled issue in the data repository; the
-daily `feedback ingest` records it in `state/feedback/` and closes the issue.
+Each digest line has 👍 / 🔁 / 👎 links that open a prefilled issue in the data repository; the
+daily `feedback ingest` records it in `state/feedback/` and closes the issue. A sentence written
+in the issue, under the marked line, is kept as a comment for the reading committee.
 
 | Label | Source | Use |
 |---|---|---|
 | positive | 👍 | training and evaluation |
 | negative | 👎 | training and evaluation |
-| weak negative | shown, no reaction after `learning.weak_negative_grace_days` | training only, weighted by `learning.weak_negative_weight` |
+| none | 🔁 already known: right topic, nothing new | shown to the reading committee only |
+| weak negative | shown, no reaction after `learning.weak_negative_grace_days` | training only, weighted by `learning.weak_negative_weight`; 0 by default, since an item nobody read is not a bad item |
 
 Once `learning.min_reliable_labels` reliable labels exist (with `learning.min_per_polarity`
 of each), a logistic regression is trained every week, with and without weak negatives. Both

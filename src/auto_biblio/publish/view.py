@@ -12,6 +12,7 @@ from auto_biblio.domain.ids import ItemId
 from auto_biblio.domain.kb.changelog import ChangelogEntry
 from auto_biblio.domain.kb.notes import DeepAnalysis, Note, note_id_for
 from auto_biblio.domain.models import Item
+from auto_biblio.domain.picks import PickedItem, PickRun
 from auto_biblio.domain.run_report import RunReport
 from auto_biblio.domain.triage import ScoredItem, TriageRun
 from auto_biblio.repo_config.profile import Profile
@@ -32,10 +33,13 @@ class DigestItem(_Frozen):
     revenant: bool
     unverified: bool
     up_url: str | None
+    known_url: str | None
     down_url: str | None
     note_url: str | None = None
     verdict: str | None = None
-    """One-sentence verdict of the deep analysis, when there is one."""
+    """Verdict of the deep analysis, when there is one."""
+    caveat: str | None = None
+    """The main doubt of the reading committee, for a pick."""
 
 
 class ThemeSection(_Frozen):
@@ -230,6 +234,18 @@ def kb_changes(
     )
 
 
+class Committee(_Frozen):
+    """What the reading committee says about the week, besides its picks."""
+
+    model_id: str
+    passed_over: str
+    others: int
+    """Items of the week's selection left out of the digest."""
+
+
+PICKS_LABEL = "À lire cette semaine"
+
+
 class DigestView(_Frozen):
     """Everything the digest templates render."""
 
@@ -246,6 +262,8 @@ class DigestView(_Frozen):
     kb_changes: KBChanges = KBChanges()
     online_url: str | None = None
     """Address of this digest on the site, when there is one."""
+    committee: Committee | None = None
+    """Set when the digest only shows the picks of the week."""
 
     @property
     def count(self) -> int:
@@ -331,7 +349,63 @@ def _line(
         revenant=scored.features.revenant,
         unverified=verdict is None,
         up_url=feedback_issue_url(repo, item.id, 1, week) if repo else None,
+        known_url=feedback_issue_url(repo, item.id, 0, week) if repo else None,
         down_url=feedback_issue_url(repo, item.id, -1, week) if repo else None,
         note_url=note.url if note else None,
         verdict=note.verdict if note else None,
     )
+
+
+def build_picks_view(  # noqa: PLR0913, PLR0917 - the digest combines every weekly output
+    run: TriageRun,
+    picks: PickRun,
+    items: Mapping[ItemId, Item],
+    profile: Profile,
+    health: HealthSummary,
+    repo: str | None,
+    *,
+    notes: Mapping[ItemId, NoteLink] | None = None,
+    online_url: str | None = None,
+) -> DigestView:
+    """Assemble the digest of a week whose picks were made: only the picks are shown.
+
+    Args:
+        run: The weekly triage journal.
+        picks: The picks of the same week.
+        items: The items of the run, by id; a pick missing here is skipped.
+        profile: The interest profile.
+        health: Pipeline health.
+        repo: `owner/repo` of the data repository, for the feedback links (none without).
+        notes: The note of each item that has one.
+        online_url: Address of the full digest on the site.
+
+    Returns:
+        The view.
+    """
+    links = notes or {}
+    scored = {s.item_id: s for s in run.selected()}
+    lines = tuple(
+        _pick_line(pick, _line(scored[pick.item_id], item, run.week, repo, links.get(item.id)))
+        for pick in picks.picks
+        if pick.item_id in scored and (item := items.get(pick.item_id)) is not None
+    )
+    full = build_view(run, items, profile, health, repo, online_url=online_url)
+    return full.model_copy(
+        update={
+            "sections": (ThemeSection(label=PICKS_LABEL, items=lines),) if lines else (),
+            "discoveries": (),
+            "unverified": 0,
+            "cost_usd": full.cost_usd + picks.usage.cost_usd,
+            "tokens": full.tokens + picks.usage.input_tokens + picks.usage.output_tokens,
+            "degradations": (*full.degradations, *picks.degradations),
+            "committee": Committee(
+                model_id=picks.usage.model_id,
+                passed_over=picks.passed_over,
+                others=full.count - len(lines),
+            ),
+        }
+    )
+
+
+def _pick_line(pick: PickedItem, line: DigestItem) -> DigestItem:
+    return line.model_copy(update={"reason": pick.reason, "caveat": pick.caveat})

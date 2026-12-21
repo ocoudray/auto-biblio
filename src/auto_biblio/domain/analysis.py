@@ -1,6 +1,6 @@
 """Weekly analysis: which notes to write, which theme page to rewrite, and the journal."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import date
 from typing import Literal
 
@@ -32,34 +32,42 @@ def plan_notes(
     existing: Mapping[ItemId, NoteMeta],
     deep_count: int,
     versions: Mapping[Depth, str],
+    picked: Collection[ItemId] | None = None,
 ) -> tuple[NotePlan, ...]:
     """Decide, for each item of the digest, which note to write.
 
-    The `deep_count` best items of the themes get a deep note; the others, discoveries
-    included, a short one. Items sharing a note (releases of one repository) are handled once,
-    by the best ranked. An existing note is only rewritten to deepen it, or when the prompt of
-    its depth changed.
+    The picks of the reading committee get a deep note or, in a week without picks journal, the
+    `deep_count` best items of the themes. The others, discoveries included, get a short one.
+    Items sharing a note (releases of one repository) are handled once, by the best ranked. An
+    existing note is only rewritten to deepen it, or when the prompt of its depth changed.
 
     Args:
         run: The week's triage journal.
         existing: Metadata of the notes already in the knowledge base.
-        deep_count: How many items get a deep note.
+        deep_count: How many items get a deep note in a week without picks journal.
         versions: Current prompt version per depth.
+        picked: The picks of the week, possibly none; None when they were not made.
 
     Returns:
-        One plan per selected item, best first.
+        One plan per selected item: the picks, then the others, best first.
     """
     plans: list[NotePlan] = []
     seen: set[ItemId] = set()
     deep_left = deep_count
-    for scored in run.selected():
+    # Picks first: one sharing its note with a better ranked item must still get its deep note.
+    ranked = sorted(run.selected(), key=lambda s: s.item_id not in (picked or ()))
+    for scored in ranked:
         note_id = note_id_for(scored.item_id)
         if note_id in seen:
             plans.append(_plan(scored, note_id, "short", "skip"))
             continue
         seen.add(note_id)
-        wanted: Depth = "deep" if scored.slot == "theme" and deep_left > 0 else "short"
-        deep_left -= wanted == "deep"
+        if picked is not None:
+            deep = scored.item_id in picked
+        else:
+            deep = scored.slot == "theme" and deep_left > 0
+        deep_left -= deep
+        wanted: Depth = "deep" if deep else "short"
         plans.append(_decide(scored, note_id, wanted, existing.get(note_id), versions))
     return tuple(plans)
 

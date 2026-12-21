@@ -1,6 +1,7 @@
 """Composition root: builds the real implementations of the external boundaries."""
 
 import logging
+import os
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,8 +20,11 @@ from auto_biblio.llm import ModelRunner, StructuredLLM
 from auto_biblio.llm.budgeted import BudgetedRunner
 from auto_biblio.llm.cached import CachedLLM
 from auto_biblio.llm.chain import FallbackHook, ModelChain
+from auto_biblio.llm.claude_agent import PROVIDER as CLAUDE_AGENT
+from auto_biblio.llm.claude_agent import ClaudeAgentRunner
 from auto_biblio.llm.paced import PacedRunner
 from auto_biblio.llm.pydantic_ai import PydanticAIRunner
+from auto_biblio.llm.routed import RoutedRunner
 from auto_biblio.publish import MailSender
 from auto_biblio.publish.smtp import SmtpMailSender
 from auto_biblio.repo_config.llm import LLMConfig, ModelSpec
@@ -38,7 +42,11 @@ ARXIV_INTERVAL_S = 3.0
 
 
 def _api_key(provider: str, settings: Settings) -> str | None:
-    keys = {"google": settings.gemini_api_key, "anthropic": settings.anthropic_api_key}
+    keys = {
+        "google": settings.gemini_api_key,
+        "anthropic": settings.anthropic_api_key,
+        CLAUDE_AGENT: settings.claude_code_oauth_token,
+    }
     secret = keys.get(provider)
     # An unset GitHub secret reaches the workflow as an empty variable: treat it as missing.
     value = secret.get_secret_value() if secret is not None else ""
@@ -47,11 +55,10 @@ def _api_key(provider: str, settings: Settings) -> str | None:
 
 def _callable(spec: ModelSpec, settings: Settings) -> bool:
     # Providers we hold keys for need one; any other provider (e.g. a local server) does not.
-    provider = _provider(spec)
-    return provider not in KEYED_PROVIDERS or _api_key(provider, settings) is not None
+    return spec.provider not in KEYED_PROVIDERS or _api_key(spec.provider, settings) is not None
 
 
-KEYED_PROVIDERS = frozenset({"google", "anthropic"})
+KEYED_PROVIDERS = frozenset({"google", "anthropic", CLAUDE_AGENT})
 
 
 def usable_llm_config(config: LLMConfig, settings: Settings) -> LLMConfig:
@@ -77,10 +84,6 @@ def usable_llm_config(config: LLMConfig, settings: Settings) -> LLMConfig:
             raise ConfigError(LLM_PATH.as_posix(), f"chains.{role}", msg)
         chains[role] = kept
     return config.model_copy(update={"chains": chains})
-
-
-def _provider(spec: ModelSpec) -> str:
-    return spec.id.split(":", 1)[0]
 
 
 def model_for(spec: ModelSpec, settings: Settings) -> Model:  # pragma: no cover - real providers
@@ -148,7 +151,11 @@ def _real_embedder(_settings: Settings) -> Embedder:  # pragma: no cover - loads
 
 
 def _real_runner(settings: Settings) -> ModelRunner:  # pragma: no cover - real providers
-    return PacedRunner(PydanticAIRunner(lambda spec: model_for(spec, settings)))
+    # Where to find Claude Code and its home: the environment of the process, not settings.
+    environment = {name: os.environ[name] for name in ("PATH", "HOME") if name in os.environ}
+    claude = ClaudeAgentRunner(settings.claude_code_oauth_token, environment)
+    pydantic_ai = PydanticAIRunner(lambda spec: model_for(spec, settings))
+    return PacedRunner(RoutedRunner(pydantic_ai, {CLAUDE_AGENT: claude}))
 
 
 def real_mail_sender(settings: Settings) -> MailSender | None:

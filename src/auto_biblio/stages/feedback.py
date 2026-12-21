@@ -6,7 +6,12 @@ from typing import Protocol
 from pydantic import BaseModel, ConfigDict
 
 from auto_biblio.domain.errors import FeedbackParseError, SourceUnavailableError
-from auto_biblio.domain.feedback import FeedbackEvent, parse_issue_title, parse_issue_week
+from auto_biblio.domain.feedback import (
+    FeedbackEvent,
+    parse_issue_comment,
+    parse_issue_title,
+    parse_issue_week,
+)
 from auto_biblio.integrations.github_issues import INVALID_LABEL, Issue
 from auto_biblio.store.feedback import FeedbackStore
 
@@ -15,7 +20,8 @@ logger = logging.getLogger(__name__)
 RECORDED = "Feedback recorded, thanks."
 INVALID = (
     "Could not read this feedback: {error}\n\n"
-    "The title must be `👍 <item id>` or `👎 <item id>`; use the links of the digest."
+    "The title must be `👍 <item id>`, `🔁 <item id>` or `👎 <item id>`; "
+    "use the links of the digest."
 )
 
 
@@ -124,4 +130,5 @@ def _event(issue: Issue) -> FeedbackEvent:
         at=issue.created_at,
         digest_week=parse_issue_week(issue.body),
         origin=origin,
+        comment=parse_issue_comment(issue.body),
     )

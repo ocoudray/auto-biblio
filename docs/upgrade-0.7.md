@@ -46,3 +46,16 @@ hit its own limit and lost the triage and the digest.
   provider failure. The setting is optional, per model, in `config/llm.yaml`.
 - The `Analyze` step stops after 30 minutes and the digest is sent without the missing notes.
   Add `timeout-minutes: 30` to this step of `weekly.yml`.
+
+A [reading committee](triage.md#reading-committee) now reduces the digest to 0 to 3 items, and
+models can run on a [Claude subscription](triage.md#claude-subscription).
+
+1. **Secret.** Run `claude setup-token` and save the token as `CLAUDE_CODE_OAUTH_TOKEN`.
+   Without it, the free Gemini models of the chain do the work.
+2. **`config/llm.yaml`.** Add the `opus` model and the `pick` chain, and put `opus` first in
+   `deep_analysis` (see the file `auto-biblio init /tmp/fresh` writes).
+3. **`weekly.yml`.** Add the `Install Claude Code` and `Pick` steps between `Triage` and
+   `Analyze`, and give the token to `Pick` and `Analyze`.
+4. **`config/triage.yaml`.** Set `learning.weak_negative_weight` to 0: an item shown without
+   reaction no longer counts against its topic.
+5. **`daily.yml`.** Pin the same version as `weekly.yml`: it reads the new 🔁 reaction.

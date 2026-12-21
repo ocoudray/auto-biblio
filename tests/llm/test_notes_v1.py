@@ -55,4 +55,11 @@ def test_prompts_deterministic() -> None:
     first = deep_analysis_task(make_item(), EXTRACTED, THEMES)
     second = deep_analysis_task(make_item(), EXTRACTED, THEMES)
     assert (first.system_prompt, first.user_prompt) == (second.system_prompt, second.user_prompt)
-    assert first.prompt_version == "deep_analysis_v1"
+    assert first.prompt_version == "deep_analysis_v2"
+
+
+def test_deep_analysis_needs_a_method() -> None:
+    task = deep_analysis_task(make_item(), EXTRACTED, THEMES)
+    empty = analysis("https://example.com/x").model_copy(update={"method": ()})
+    with pytest.raises(LLMOutputInvalidError, match="method must list"):
+        task.validate(empty, "m")

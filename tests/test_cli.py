@@ -144,7 +144,8 @@ def test_collect_uses_configured_overlap(data_dir: Path) -> None:
 LLM_YAML = """
 models:
   m: {id: "test:m", input_usd_per_mtok: 0, output_usd_per_mtok: 0, batch_size: 10}
-chains: {triage: [m], short_note: [m], deep_analysis: [m], synthesis: [m], wiki_link: [m]}
+chains:
+  {triage: [m], pick: [m], short_note: [m], deep_analysis: [m], synthesis: [m], wiki_link: [m]}
 weekly_budget: {usd: 0, tokens: 1000000}
 """
 
@@ -247,6 +248,37 @@ def test_triage_then_digest_dry_run(triage_dir: Path, tmp_path: Path) -> None:
     shown = ItemStore.open(triage_dir / "state").get(latest.selected()[0].item_id)
     assert shown is not None
     assert shown.title in target.read_text()
+
+
+def test_pick_then_digest_only_shows_the_picks(triage_dir: Path, tmp_path: Path) -> None:
+    where = ["--data-dir", str(triage_dir)]
+    runner.invoke(app_with(), ["triage", *where])
+    result = runner.invoke(app_with(), ["pick", *where])
+    assert result.exit_code == 0, result.output
+    assert "2026-W41: 1 picks by test:m" in result.output
+    result = runner.invoke(app_with(), ["analyze", *where])
+    assert result.exit_code == 0, result.output
+    target = tmp_path / "digest.html"
+    runner.invoke(app_with(), ["digest", *where, "--dry-run", str(target)])
+    html = target.read_text()
+    assert "À lire cette semaine" in html
+    assert html.count("Réserve : ") == 1
+
+
+def test_pick_without_triage(triage_dir: Path) -> None:
+    result = runner.invoke(app_with(), ["pick", "--data-dir", str(triage_dir)])
+    assert result.exit_code == 1
+    assert "no triage journal" in result.stderr
+
+
+def test_pick_reports_a_failed_model(triage_dir: Path) -> None:
+    where = ["--data-dir", str(triage_dir)]
+    runner.invoke(app_with(), ["triage", *where])
+    failing = replace(services(), model_runner=lambda _s: PipelineRunner({"test:m": {"pick"}}))
+    app = create_app(factory_of(), clock=lambda: NOW, services=failing, http_client=offline)
+    result = runner.invoke(app, ["pick", *where])
+    assert result.exit_code == 6
+    assert "every model of the 'pick' chain failed" in result.stderr
 
 
 def test_digest_sends(triage_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:

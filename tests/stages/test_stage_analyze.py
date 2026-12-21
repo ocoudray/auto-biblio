@@ -10,6 +10,7 @@ from auto_biblio.domain.errors import ConfigError, TriageRunMissingError
 from auto_biblio.domain.features import ThemeId
 from auto_biblio.domain.ids import ItemId
 from auto_biblio.domain.models import Item
+from auto_biblio.domain.picks import PickRun
 from auto_biblio.domain.triage import ScoredItem
 from auto_biblio.extract import ExtractedText
 from auto_biblio.llm import StructuredLLM
@@ -26,6 +27,7 @@ from auto_biblio.store.analysis import AnalysisStore
 from auto_biblio.store.items import ItemStore
 from auto_biblio.store.kb import KBStore
 from auto_biblio.store.llm_cache import LLMCacheStore
+from auto_biblio.store.picks import PickStore
 from auto_biblio.store.triage import TriageStore
 
 WEEK = "2026-W41"
@@ -149,6 +151,7 @@ def build(
         extractor=ext,
         llm_factory=factory,
         clock=lambda: NOW,
+        picks=PickStore(tmp_path),
     )
     return stage, runner, ext
 
@@ -181,6 +184,34 @@ def test_creates_short_and_deep_notes(tmp_path: Path) -> None:
     assert deep is not None
     assert deep.meta.depth == "deep"
     assert deep.meta.source_text == "full_text"
+
+
+def test_picks_are_the_items_read_in_full(tmp_path: Path) -> None:
+    seed(tmp_path)
+    picked = {"item_id": "arxiv:2410.00002", "reason": "r", "caveat": "c"}
+    PickStore(tmp_path).write(
+        PickRun.model_validate(
+            {
+                "week": WEEK,
+                "run_id": "r",
+                "generated_at": NOW,
+                "picks": [picked],
+                "passed_over": "p",
+                "usage": {
+                    "role": "pick",
+                    "model_id": "m",
+                    "input_tokens": 1,
+                    "output_tokens": 1,
+                    "cost_usd": 0,
+                    "cached": False,
+                },
+            }
+        )
+    )
+    stage, _, extractor = build(tmp_path)
+    run = stage.run(WEEK)
+    assert extractor.calls == ["arxiv:2410.00002"]
+    assert [o.depth for o in run.outcomes] == ["deep", "short", "short"]
 
 
 def test_theme_page_written_and_changelog(tmp_path: Path) -> None:

@@ -1,7 +1,9 @@
 """Feedback-driven scoring: labels from the journals, grouped cross-validation, model choice.
 
-Only explicit reactions are reliable labels. Items shown without reaction become weak
-negatives after a grace period: they may help training, but never enter an evaluation.
+Only 👍 and 👎 are reliable labels; "already known" is neither, since it says nothing about the
+relevance of the topic. Items shown without reaction become weak negatives after a grace
+period, but only count if `weak_negative_weight` is raised above its default of 0: an item
+nobody read is not a bad item. They never enter an evaluation.
 """
 
 from collections.abc import Mapping, Sequence
@@ -66,6 +68,8 @@ def build_examples(
     examples: list[LabeledExample] = []
     for item_id, (run, inputs) in sorted(shown.items()):
         event = latest.get(item_id)
+        if event is not None and event.polarity == 0:
+            continue
         if event is not None:
             kind: LabelKind = "positive" if event.polarity == 1 else "negative"
         elif now - run.generated_at >= timedelta(days=grace_days):
@@ -230,8 +234,11 @@ def cross_validated_auc(
         use_weak: Whether weak negatives are added to the training folds.
 
     Returns:
-        The mean AUC over the usable folds, or None if no fold is usable.
+        The mean AUC over the usable folds, or None if no fold is usable or if weak negatives
+        are asked for but weigh nothing.
     """
+    if use_weak and cfg.weak_negative_weight == 0:
+        return None
     names = list(examples[0].inputs) if examples else []
     aucs: list[float] = []
     for train_idx, test_idx in grouped_folds(examples, cfg.cv_folds):

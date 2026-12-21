@@ -2,6 +2,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from auto_biblio.domain.errors import SourceUnavailableError
+from auto_biblio.domain.feedback import COMMENT_MARKER
 from auto_biblio.integrations.github_issues import Issue
 from auto_biblio.stages.feedback import FeedbackStage
 from auto_biblio.store.feedback import FeedbackStore
@@ -48,6 +49,15 @@ class Tracker:
         if self.fail_close:
             raise broken()
         self.actions.append(("close", number))
+
+
+def test_ingest_keeps_the_comment(tmp_path: Path) -> None:
+    written = issue(1, "🔁 arxiv:2410.12345").model_copy(
+        update={"body": f"week: 2026-W41\n\n{COMMENT_MARKER}\nDéjà lu en octobre."}
+    )
+    FeedbackStage(Tracker([written]), FeedbackStore.open(tmp_path)).run()
+    (event,) = FeedbackStore.open(tmp_path).all()
+    assert (event.polarity, event.comment) == (0, "Déjà lu en octobre.")
 
 
 def test_ingest_creates_event_and_closes(tmp_path: Path) -> None:

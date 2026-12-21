@@ -9,12 +9,26 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict
 from auto_biblio.domain.errors import FeedbackParseError
 from auto_biblio.domain.ids import ItemId
 
-Polarity = Literal[1, -1]
+Polarity = Literal[1, 0, -1]
+"""1: useful, 0: already known (right topic, nothing new), -1: not for me."""
 
-_TITLE = re.compile(r"^\s*(👍|👎|\+1|-1)\s+(\S+)\s*$")
+COMMENT_MARKER = "Pourquoi ? (facultatif, une phrase sous cette ligne)"
+"""Line of the prefilled issue under which the reader writes."""
+COMMENT_MAX = 500
+"""Comments are cut to this length: they are shown to a model every week."""
+
+_TITLE = re.compile(r"^\s*(👍|🔁|👎|\+1|0|-1)\s+(\S+)\s*$")
 _WEEK = re.compile(r"^\s*week:\s*(\d{4}-W\d{2})\s*$", re.MULTILINE)
 _ID_PREFIXES = ("arxiv:", "gh:", "doi:", "url:")
-_POLARITY: dict[str, Polarity] = {"👍": 1, "+1": 1, "👎": -1, "-1": -1}
+_POLARITY: dict[str, Polarity] = {
+    "👍": 1,
+    "+1": 1,
+    "🔁": 0,
+    "0": 0,
+    "👎": -1,
+    "-1": -1,
+}
+_SYMBOL: dict[Polarity, str] = {1: "👍", 0: "🔁", -1: "👎"}
 
 
 class FeedbackEvent(BaseModel):
@@ -29,6 +43,8 @@ class FeedbackEvent(BaseModel):
     digest_week: str | None
     origin: str
     """Where the event came from, e.g. `issue#123`; unique per event."""
+    comment: str | None = None
+    """What the reader said about it, in their own words."""
 
 
 class ParsedIssue(BaseModel):
@@ -43,7 +59,7 @@ class ParsedIssue(BaseModel):
 def parse_issue_title(title: str, origin: str) -> ParsedIssue:
     """Parse a feedback issue title such as `👍 arxiv:2410.12345`.
 
-    `+1` and `-1` are accepted as aliases of the thumbs, for clients that mangle emojis.
+    `+1`, `0` and `-1` are accepted as aliases of 👍, 🔁 and 👎, for clients that mangle emojis.
 
     Args:
         title: The issue title.
@@ -57,7 +73,7 @@ def parse_issue_title(title: str, origin: str) -> ParsedIssue:
     """
     match = _TITLE.match(title)
     if match is None:
-        msg = f"expected '👍 <item id>' or '👎 <item id>', got {title!r}"
+        msg = f"expected '👍 <item id>', '🔁 <item id>' or '👎 <item id>', got {title!r}"
         raise FeedbackParseError(origin, msg)
     thumb, item_id = match.groups()
     if not item_id.startswith(_ID_PREFIXES):
@@ -81,20 +97,40 @@ def parse_issue_week(body: str | None) -> str | None:
     return match.group(1) if match else None
 
 
+def parse_issue_comment(body: str | None) -> str | None:
+    """Read what the reader wrote in a feedback issue.
+
+    Args:
+        body: The issue body.
+
+    Returns:
+        The text under the marker line, or without marker everything but the `week:` line; on
+        one line, cut to `COMMENT_MAX` characters. None if they wrote nothing.
+    """
+    if body is None:
+        return None
+    _, marker, written = body.partition(COMMENT_MARKER)
+    text = " ".join((written if marker else _WEEK.sub("", body)).split())
+    return text[:COMMENT_MAX] or None
+
+
 def feedback_issue_url(repo: str, item_id: ItemId, polarity: Polarity, week: str) -> str:
     """Build the link that opens a prefilled feedback issue.
 
     Args:
         repo: `owner/repo` of the data repository.
         item_id: The item.
-        polarity: 1 for 👍, -1 for 👎.
+        polarity: 1 for 👍, 0 for 🔁, -1 for 👎.
         week: ISO week of the digest.
 
     Returns:
         A `github.com/.../issues/new` URL.
     """
-    thumb = "👍" if polarity == 1 else "👎"
     query = urlencode(
-        {"labels": "feedback", "title": f"{thumb} {item_id}", "body": f"week: {week}"}
+        {
+            "labels": "feedback",
+            "title": f"{_SYMBOL[polarity]} {item_id}",
+            "body": f"week: {week}\n\n{COMMENT_MARKER}\n",
+        }
     )
     return f"https://github.com/{repo}/issues/new?{query}"

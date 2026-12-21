@@ -34,6 +34,7 @@ from auto_biblio.domain.kb.notes import (
 )
 from auto_biblio.domain.kb.pages import RemovedLink, ThemePage, ThemePageMeta, page_links
 from auto_biblio.domain.models import Clock, Item
+from auto_biblio.domain.picks import PickRun
 from auto_biblio.domain.triage import LLMUsage, ScoredItem, TriageRun
 from auto_biblio.extract import ExtractedText, TextExtractor
 from auto_biblio.llm import StructuredLLM
@@ -43,6 +44,7 @@ from auto_biblio.stages.triage import LLMFactory, iso_week
 from auto_biblio.store.analysis import AnalysisStore
 from auto_biblio.store.items import ItemStore
 from auto_biblio.store.kb import KBStore
+from auto_biblio.store.picks import PickStore
 from auto_biblio.store.triage import TriageStore
 
 logger = logging.getLogger(__name__)
@@ -87,6 +89,7 @@ class AnalyzeStage:
         extractor: TextExtractor,
         llm_factory: LLMFactory,
         clock: Clock,
+        picks: PickStore | None = None,
     ) -> None:
         """Build the stage.
 
@@ -99,6 +102,7 @@ class AnalyzeStage:
             extractor: Full-text extraction.
             llm_factory: Builds the LLM of the run from its budget ledger and fallback hook.
             clock: Current time provider.
+            picks: Weekly pick journals: the picks are the items analysed in depth.
 
         Raises:
             ConfigError: If `llm.yaml` is missing or lacks a chain for an analysis role.
@@ -114,6 +118,7 @@ class AnalyzeStage:
         self._extractor = extractor
         self._llm_factory = llm_factory
         self._clock = clock
+        self._picks = picks
 
     def run(self, week: str | None = None) -> AnalysisRun:
         """Analyse the selection of a week and update the knowledge base.
@@ -133,12 +138,14 @@ class AnalyzeStage:
         if triage_run is None:
             raise TriageRunMissingError(week)
         previous = self._analyses.read(week)
-        state = self._start(now, triage_run, previous)
+        picks = self._picks.read(week) if self._picks is not None else None
+        state = self._start(now, triage_run, picks, previous)
         plans = plan_notes(
             triage_run,
             {n.meta.id: n.meta for n in self._kb.all_notes()},
             self._cfg.deep_count,
             VERSIONS,
+            picked=picks.item_ids() if picks is not None else None,
         )
         outcomes = self._notes(plans, triage_run, state)
         merged = _merge_outcomes(outcomes, previous)
@@ -158,8 +165,17 @@ class AnalyzeStage:
         self._analyses.write(run)
         return run
 
-    def _start(self, now: datetime, triage_run: TriageRun, previous: AnalysisRun | None) -> _Week:
+    def _start(
+        self,
+        now: datetime,
+        triage_run: TriageRun,
+        picks: PickRun | None,
+        previous: AnalysisRun | None,
+    ) -> _Week:
         usd, tokens = triage_run.usage_totals()
+        if picks is not None:
+            usd += picks.usage.cost_usd
+            tokens += picks.usage.input_tokens + picks.usage.output_tokens
         if previous is not None:
             more_usd, more_tokens = previous.usage_totals()
             usd, tokens = usd + more_usd, tokens + more_tokens

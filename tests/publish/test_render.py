@@ -24,6 +24,7 @@ def item(title: str, **extra: object) -> DigestItem:
         "revenant": False,
         "unverified": False,
         "up_url": "https://github.com/me/data/issues/new?title=up",
+        "known_url": "https://github.com/me/data/issues/new?title=known",
         "down_url": "https://github.com/me/data/issues/new?title=down",
     }
     return DigestItem.model_validate(base | extra)
