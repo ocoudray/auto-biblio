@@ -33,6 +33,8 @@ class Settings(BaseSettings):
     """`owner/repo` of the data repository: feedback links and feedback issues."""
     gemini_api_key: SecretStr | None = None
     anthropic_api_key: SecretStr | None = None
+    claude_code_oauth_token: SecretStr | None = None
+    """Subscription token of `claude setup-token`, for the `claude-agent:` models."""
     smtp_host: str = "smtp.gmail.com"
     smtp_port: int = 465
     smtp_user: str | None = None

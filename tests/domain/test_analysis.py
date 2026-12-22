@@ -143,3 +143,25 @@ def test_run_helpers() -> None:
     assert outcome is not None
     assert outcome.status == "created"
     assert run.outcome_for(ItemId("a:2")) is None
+
+
+def test_picks_get_the_deep_notes() -> None:
+    items = (
+        scored("gh:o/r@v2", 0.9),
+        scored("a:1", 0.8),
+        scored("gh:o/r@v1", 0.7),
+        scored("d:1", 0.1, slot="discovery"),
+    )
+    picked = (ItemId("gh:o/r@v1"), ItemId("d:1"))
+    plans = plan_notes(make_run("2026-W41", items), {}, 2, VERSIONS, picked=picked)
+    assert [(p.item_id, p.depth, p.action) for p in plans] == [
+        ("gh:o/r@v1", "deep", "create"),
+        ("d:1", "deep", "create"),
+        ("gh:o/r@v2", "short", "skip"),  # its note is the one of the picked release
+        ("a:1", "short", "create"),
+    ]
+
+
+def test_a_week_without_any_pick_has_no_deep_note() -> None:
+    plans = plan_notes(make_run("2026-W41", (scored("a:1", 0.9),)), {}, 2, VERSIONS, picked=())
+    assert [p.depth for p in plans] == ["short"]

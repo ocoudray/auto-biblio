@@ -76,9 +76,10 @@ A second run on the same day changes nothing in `items/` and `signals/`.
 
 ```bash
 auto-biblio signals refresh              # re-read stars and upvotes of recent items
-auto-biblio feedback ingest              # record the 👍/👎 issues and close them
+auto-biblio feedback ingest              # record the 👍/🔁/👎 issues and close them
 auto-biblio triage                       # rank this week's items (LLM, within budget)
 auto-biblio triage --week 2026-W41       # re-run a week: cached answers cost nothing
+auto-biblio pick                         # choose the 0 to 3 items worth reading
 auto-biblio analyze                      # notes, theme page and changelog in kb/
 auto-biblio digest --dry-run digest.html # render without mailing
 auto-biblio digest                       # mail the latest triaged week
@@ -95,6 +96,7 @@ auto-biblio health                       # fail if no triage ran for alert_after
 | 3 | `health`: the weekly triage has not run for too long |
 | 4 | `digest`: the mail could not be sent |
 | 5 | `site build`: the site generator failed |
+| 6 | `pick`: no model answered, or the weekly budget is spent |
 
 See [Triage](triage.md) for how items are ranked, and [Upgrade to 0.2](upgrade-0.2.md) to set
 up an existing data repository.
@@ -113,6 +115,7 @@ or from a `.env` file (see `.env.example`).
 | `AUTO_BIBLIO_DATA_REPO` | unset | `owner/repo` of the data repository: feedback links and issues |
 | `AUTO_BIBLIO_GEMINI_API_KEY` | unset | Google AI Studio key (models `google:…`) |
 | `AUTO_BIBLIO_ANTHROPIC_API_KEY` | unset | Anthropic key (models `anthropic:…`) |
+| `AUTO_BIBLIO_CLAUDE_CODE_OAUTH_TOKEN` | unset | Claude subscription token (models `claude-agent:…`) |
 | `AUTO_BIBLIO_SMTP_HOST` / `_SMTP_PORT` | `smtp.gmail.com` / `465` | SMTP server (implicit TLS) |
 | `AUTO_BIBLIO_SMTP_USER` / `_SMTP_PASSWORD` | unset | SMTP login (a Gmail application password) |
 | `AUTO_BIBLIO_DIGEST_TO` | unset | Recipient of the digest |

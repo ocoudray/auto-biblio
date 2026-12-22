@@ -5,6 +5,9 @@
 {%- if item.reason %}
   {{ item.reason }}
 {%- endif %}
+{%- if item.caveat %}
+  Réserve : {{ item.caveat }}
+{%- endif %}
 {%- if item.verdict %}
   Analyse : {{ item.verdict }}
 {%- endif %}
@@ -13,6 +16,10 @@
 {%- endif %}
 {%- endmacro -%}
 Veille IA — {{ view.week }} ({{ view.count }} contenus)
+{%- if view.committee %}
+{% if not view.count %}Rien d'incontournable cette semaine. {% endif %}Choix de {{ view.committee.model_id }}, {{ view.committee.others }} autre(s) dans la base.
+Écartés : {{ view.committee.passed_over }}
+{%- endif %}
 {%- if view.online_url %}
 Voir en ligne : {{ view.online_url }}
 {%- endif %}

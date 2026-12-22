@@ -40,7 +40,7 @@ learning:                      # scoring learned from feedback
   min_reliable_labels: 50
   min_per_polarity: 10
   min_auc: 0.65
-  weak_negative_weight: 0.2    # weight of "shown, no reaction" in the loss (never evaluated)
+  weak_negative_weight: 0      # weight of "shown, no reaction" in the loss; 0: silence is no opinion
   weak_negative_grace_days: 14
   cv_folds: 5
 

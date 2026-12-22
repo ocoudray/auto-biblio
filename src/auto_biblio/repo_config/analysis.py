@@ -9,8 +9,10 @@ class AnalysisConfig(BaseModel):
     # Unknown keys are rejected so that a typo fails loudly instead of keeping the default.
     model_config = ConfigDict(frozen=True, extra="forbid")
 
+    max_picks: int = Field(default=3, ge=1)
+    """Most items the reading committee may put in the digest."""
     deep_count: int = Field(default=4, ge=0)
-    """Selected items analysed from their full text each week."""
+    """Items analysed from their full text in a week without picks."""
     max_input_tokens: int = Field(default=30_000, ge=1_000)
     """Size cap of the full text sent for a deep analysis."""
     synthesis_max_input_tokens: int = Field(default=40_000, ge=1_000)

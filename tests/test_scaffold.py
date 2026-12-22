@@ -97,8 +97,11 @@ def test_scaffolded_triage_config(tmp_path: Path) -> None:
         "google:gemini-3.1-flash-lite",
         "google:gemma-4-31b-it",
     ]
-    llm.require("triage", "short_note", "deep_analysis", "synthesis")
-    assert llm.chain("deep_analysis")[0].id == "google:gemini-3.8-flash"
+    llm.require("triage", "pick", "short_note", "deep_analysis", "synthesis")
+    for role in ("pick", "deep_analysis"):
+        first, second, *_ = llm.chain(role)
+        assert first.id == "claude-agent:claude-opus-5-6"
+        assert second.id == "google:gemini-3.8-flash"  # the free fallback of the subscription
     # Every model of the large-prompt chains can take the largest prompt the analysis sends.
     assert all(s.fits(config.analysis.max_input_chars) for s in llm.chain("deep_analysis"))
     assert all(s.fits(config.analysis.synthesis_max_chars) for s in llm.chain("synthesis"))
@@ -158,6 +161,24 @@ def test_weekly_analysis_cannot_use_up_the_time_of_the_job(tmp_path: Path) -> No
     analyze = weekly_steps(tmp_path)["Analyze"]
     assert analyze["timeout-minutes"] == 30
     assert analyze["continue-on-error"] is True
+
+
+def test_weekly_picks_before_the_analysis_without_blocking(tmp_path: Path) -> None:
+    steps = weekly_steps(tmp_path)
+    names = list(steps)
+    start = names.index("Triage")
+    assert names[start : start + 4] == ["Triage", "Install Claude Code", "Pick", "Analyze"]
+    for name in ("Install Claude Code", "Pick"):
+        assert steps[name]["continue-on-error"] is True
+    assert steps["Pick"]["run"] == 'auto-biblio pick ${WEEK:+--week "$WEEK"}'
+
+
+def test_subscription_token_only_reaches_the_steps_that_use_it(tmp_path: Path) -> None:
+    steps = weekly_steps(tmp_path)
+    holders = [name for name, step in steps.items() if "CLAUDE_CODE_OAUTH_TOKEN" in str(step)]
+    assert holders == ["Pick", "Analyze"]
+    text = (tmp_path / ".github/workflows/weekly.yml").read_text()
+    assert text.count("secrets.CLAUDE_CODE_OAUTH_TOKEN") == len(holders)
 
 
 def test_weekly_fails_the_run_after_a_site_failure(tmp_path: Path) -> None:

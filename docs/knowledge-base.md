@@ -21,9 +21,10 @@ output through fixed templates, so their shape is stable and the pipeline can re
 
 ## Notes
 
-- The `deep_count` best items of the digest get a **deep analysis** from their full text:
+- The picks of the [reading committee](triage.md#reading-committee), or the `deep_count` best
+  items in a week without picks, get a **deep analysis** from their full text:
   problem, method, results, limitations, positioning, practical takeaways, links to explore,
-  and a one-sentence verdict.
+  and a verdict that names the main weakness.
 - The other items, discoveries included, get a **short note** from their abstract: summary,
   contribution and why it matters for your themes.
 - A note is written once. It is rewritten only to deepen it, when the item comes back among
@@ -59,7 +60,7 @@ and after a second failure the previous page is kept.
 
 `kb/changelog/YYYY-Www.md` lists the notes created, deepened or rewritten, the theme page
 rewritten, and the links added or removed. The digest shows the same changes under
-*Évolutions de la base*, links each item to its note, and shows the verdict of deep analyses.
+*Évolutions de la base* (in a week without picks), links each item to its note, and shows the verdict of deep analyses.
 With a [site](site.md), these links open the note on the site instead of GitHub.
 
 Notes are also linked to the notions of the [knowledge wiki](wiki.md) by the weekly
@@ -79,7 +80,8 @@ Notes are also linked to the notions of the [knowledge wiki](wiki.md) by the wee
 
 | Key | Default | Meaning |
 |---|---|---|
-| `deep_count` | 4 | items analysed from their full text each week |
+| `max_picks` | 3 | most items the reading committee puts in the digest |
+| `deep_count` | 4 | items analysed from their full text in a week without picks |
 | `max_input_tokens` | 30000 | size cap of a full text |
 | `synthesis_max_input_tokens` | 40000 | size cap of the notes sent to write a theme page |
 | `relevance_threshold` | 3 | minimum LLM relevance (0-5) to attach a note to a theme |

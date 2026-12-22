@@ -13,6 +13,8 @@ import typer
 from auto_biblio import __version__
 from auto_biblio.config import Settings
 from auto_biblio.domain.errors import (
+    BudgetExhaustedError,
+    ChainExhaustedError,
     ConfigError,
     MailDeliveryError,
     SiteBuildError,
@@ -36,6 +38,7 @@ from auto_biblio.stages.analyze import AnalyzeStage
 from auto_biblio.stages.collect import CollectStage
 from auto_biblio.stages.digest import DigestStage
 from auto_biblio.stages.feedback import FeedbackStage
+from auto_biblio.stages.pick import PickStage
 from auto_biblio.stages.refresh import SignalRefreshStage
 from auto_biblio.stages.site import SiteStage
 from auto_biblio.stages.triage import TriageStage
@@ -45,6 +48,7 @@ from auto_biblio.store.cursors import CursorStore
 from auto_biblio.store.feedback import FeedbackStore
 from auto_biblio.store.items import ItemStore
 from auto_biblio.store.kb import KBStore
+from auto_biblio.store.picks import PickStore
 from auto_biblio.store.runs import RunStore
 from auto_biblio.store.signals import SignalStore
 from auto_biblio.store.triage import TriageStore
@@ -58,6 +62,7 @@ EXIT_ALL_SOURCES_FAILED = 2
 EXIT_HEALTH_ALERT = 3
 EXIT_MAIL_FAILED = 4
 EXIT_SITE_FAILED = 5
+EXIT_PICK_FAILED = 6
 HF_INTERVAL_S = 0.5
 FULLTEXT_CACHE = Path(".cache/fulltext")
 WEEK_PATTERN = re.compile(r"^\d{4}-W\d{2}$")
@@ -276,6 +281,32 @@ def create_app(  # noqa: C901, PLR0915 - one nested function per command keeps t
             typer.echo(f"degraded: {degradation}")
 
     @app.command()
+    def pick(data_dir: DataDirOption = None, week: WeekOption = None) -> None:
+        """Choose the few items to read among the selection of a triaged week."""
+        root = data_dir or settings.data_dir
+        config = _load_config(root)
+        state = root / "state"
+        try:
+            llm_config = usable_llm_config(config.require_llm(), settings)
+            stage = PickStage(
+                config.model_copy(update={"llm": llm_config}),
+                ItemStore.open(state),
+                TriageStore(state),
+                FeedbackStore.open(state),
+                PickStore(state),
+                llm_factory=llm_factory(services.model_runner(settings), llm_config, state),
+                clock=clock,
+            )
+            run = stage.run(week)
+        except (ConfigError, TriageRunMissingError) as exc:
+            raise _fail(str(exc), EXIT_CONFIG_ERROR) from exc
+        except (ChainExhaustedError, BudgetExhaustedError) as exc:
+            raise _fail(str(exc), EXIT_PICK_FAILED) from exc
+        typer.echo(f"{run.week}: {len(run.picks)} picks by {run.usage.model_id}")
+        for degradation in run.degradations:
+            typer.echo(f"degraded: {degradation}")
+
+    @app.command()
     def analyze(data_dir: DataDirOption = None, week: WeekOption = None) -> None:
         """Write the notes, the theme page and the changelog of a triaged week."""
         root = data_dir or settings.data_dir
@@ -295,6 +326,7 @@ def create_app(  # noqa: C901, PLR0915 - one nested function per command keeps t
                     extractor=services.extractor(settings, client, root / FULLTEXT_CACHE),
                     llm_factory=llm_factory(runner, llm_config, state),
                     clock=clock,
+                    picks=PickStore(state),
                 )
                 run = stage.run(week)
         except (ConfigError, TriageRunMissingError) as exc:
@@ -409,6 +441,7 @@ def create_app(  # noqa: C901, PLR0915 - one nested function per command keeps t
             kb=KBStore.open(root / "kb"),
             analyses=AnalysisStore(state),
             site_url=config.site.site_url,
+            picks=PickStore(state),
         )
         try:
             mail = stage.run(week, dry_run_path=dry_run)

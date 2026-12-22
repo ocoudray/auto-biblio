@@ -103,6 +103,15 @@ def answer_for(task: LLMTask[BaseModel]) -> dict[str, object]:
         return {
             "links": [{"ref": n["ref"], "notions": linked, "missing": ["KV cache"]} for n in notes]
         }
+    if name == "PickAnswer":
+        shortlist = cast("list[dict[str, str]]", json.loads(task.user_prompt)["shortlist"])
+        return {
+            "picks": [
+                {"ref": c["ref"], "reason": f"Lire {c['title']}.", "caveat": "Un seul jeu."}
+                for c in shortlist[:1]
+            ],
+            "passed_over": "Rien de neuf ailleurs.",
+        }
     if name == "TriageBatch":
         return verdicts_for(cast("LLMTask[TriageBatch]", task)).model_dump()
     short: dict[str, object] = {

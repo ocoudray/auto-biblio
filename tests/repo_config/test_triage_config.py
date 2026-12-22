@@ -33,7 +33,7 @@ def test_triage_defaults_match_spec() -> None:
     assert cfg.learning.min_reliable_labels == 50
     assert cfg.learning.min_per_polarity == 10
     assert cfg.learning.min_auc == 0.65
-    assert cfg.learning.weak_negative_weight == 0.2
+    assert cfg.learning.weak_negative_weight == 0
     assert cfg.learning.weak_negative_grace_days == 14
     assert cfg.learning.cv_folds == 5
     assert cfg.alert_after_days == 8

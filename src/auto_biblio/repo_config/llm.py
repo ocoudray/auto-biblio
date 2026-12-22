@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from auto_biblio.domain.errors import ConfigError
 
-Role = Literal["triage", "short_note", "deep_analysis", "synthesis", "wiki_link"]
+Role = Literal["triage", "pick", "short_note", "deep_analysis", "synthesis", "wiki_link"]
 """What a model is used for."""
 
 LLM_PATH = "config/llm.yaml"
@@ -22,7 +22,11 @@ class ModelSpec(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     id: str = Field(min_length=1)
-    """pydantic-ai model identifier, `<provider>:<model>`."""
+    """Model identifier, `<provider>:<model>`.
+
+    `claude-agent:<model>` runs on a Claude subscription through Claude Code; any other
+    provider is served by pydantic-ai.
+    """
     input_usd_per_mtok: float = Field(ge=0.0)
     output_usd_per_mtok: float = Field(ge=0.0)
     batch_size: int = Field(ge=1)
@@ -38,6 +42,11 @@ class ModelSpec(BaseModel):
     """
     tpm: int | None = Field(default=None, ge=1)
     """Tokens per minute the model accepts, if capped; larger calls skip the model."""
+
+    @property
+    def provider(self) -> str:
+        """The provider prefix of the model identifier."""
+        return self.id.split(":", 1)[0]
 
     @property
     def is_free(self) -> bool:

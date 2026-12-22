@@ -54,6 +54,23 @@ def test_missing_key_drops_model(
     assert "no API key for flash" in caplog.text
 
 
+def test_subscription_model_needs_its_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("AUTO_BIBLIO_CLAUDE_CODE_OAUTH_TOKEN", raising=False)
+    opus = CONFIG.models["local"].model_copy(update={"id": "claude-agent:claude-opus-x"})
+    config = CONFIG.model_copy(
+        update={
+            "models": {**CONFIG.models, "opus": opus},
+            "chains": {"pick": ("opus", "flash")},
+        }
+    )
+    google = SecretStr("g")
+    without = usable_llm_config(config, settings(gemini_api_key=google))
+    assert without.chains["pick"] == ("flash",)
+    token = SecretStr("t")
+    both = usable_llm_config(config, settings(gemini_api_key=google, claude_code_oauth_token=token))
+    assert both.chains["pick"] == ("opus", "flash")
+
+
 def test_keyless_providers_kept() -> None:
     config = CONFIG.model_copy(update={"chains": {"triage": ("local",)}})
     assert usable_llm_config(config, settings()).chains["triage"] == ("local",)

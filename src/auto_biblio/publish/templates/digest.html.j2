@@ -5,11 +5,12 @@
   {%- if item.unverified %} <span style="font-size:11px;background:#f3f4f6;color:#4b5563;padding:1px 6px;border-radius:8px;">non vérifié</span>{% endif %}
   <div style="font-size:12px;color:#6b7280;margin-top:2px;">{{ item.sources }}{% if item.item_type %} · {{ item.item_type }}{% endif %}</div>
   {%- if item.reason %}<div style="font-size:14px;color:#111827;margin-top:4px;">{{ item.reason }}</div>{% endif %}
+  {%- if item.caveat %}<div style="font-size:14px;color:#92400e;margin-top:4px;">Réserve : {{ item.caveat }}</div>{% endif %}
   {%- if item.verdict %}<div style="font-size:14px;color:#065f46;margin-top:4px;">Analyse : {{ item.verdict }}</div>{% endif %}
   {%- if item.up_url or item.note_url %}<div style="font-size:13px;margin-top:4px;">
     {%- if item.note_url %}<a href="{{ item.note_url }}" style="text-decoration:none;">fiche</a>{% endif %}
     {%- if item.note_url and item.up_url %} &nbsp; {% endif %}
-    {%- if item.up_url %}<a href="{{ item.up_url }}" style="text-decoration:none;">👍</a> &nbsp; <a href="{{ item.down_url }}" style="text-decoration:none;">👎</a>{% endif %}</div>{% endif %}
+    {%- if item.up_url %}<a href="{{ item.up_url }}" style="text-decoration:none;">👍 utile</a> &nbsp; <a href="{{ item.known_url }}" style="text-decoration:none;">🔁 déjà connu</a> &nbsp; <a href="{{ item.down_url }}" style="text-decoration:none;">👎 pas pour moi</a>{% endif %}</div>{% endif %}
 </td></tr>
 {%- endmacro -%}
 <!doctype html>
@@ -17,8 +18,17 @@
 <body style="margin:0;padding:16px;background:#ffffff;font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;">
 <table role="presentation" style="max-width:640px;margin:0 auto;width:100%;border-collapse:collapse;">
 <tr><td><h1 style="font-size:20px;margin:0 0 4px;">Veille IA — {{ view.week }}</h1>
-<p style="font-size:13px;color:#6b7280;margin:0 0 16px;">{{ view.count }} contenus retenus.
+<p style="font-size:13px;color:#6b7280;margin:0 0 16px;">
+{%- if view.committee %}{{ view.count }} à lire, choisi(s) par {{ view.committee.model_id }}. {{ view.committee.others }} autre(s) dans la base.
+{%- else %}{{ view.count }} contenus retenus.
+{%- endif %}
 {%- if view.online_url %} <a href="{{ view.online_url }}" style="color:#1a56db;text-decoration:none;">Voir en ligne</a>{% endif %}</p></td></tr>
+{%- if view.committee %}
+{%- if not view.count %}
+<tr><td style="font-size:15px;padding:8px 0;">Rien d'incontournable cette semaine.</td></tr>
+{%- endif %}
+<tr><td style="font-size:13px;color:#6b7280;">Écartés : {{ view.committee.passed_over }}</td></tr>
+{%- endif %}
 {%- for section in view.sections %}
 <tr><td><h2 style="font-size:16px;margin:20px 0 4px;">{{ section.label }}</h2></td></tr>
 {%- for item in section.items %}{{ line(item) }}{% endfor %}

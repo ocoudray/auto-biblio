@@ -20,7 +20,7 @@ from auto_biblio.domain.triage import ScoredItem, TriageRun
 from auto_biblio.repo_config.triage import LearningConfig, ScoringWeights
 
 FIXED = FixedScoring(ScoringWeights(), llm_weight=0.6)
-CFG = LearningConfig()
+CFG = LearningConfig(weak_negative_weight=0.2)  # opted in, to test the weak variant
 TODAY = date(2026, 10, 10)
 
 
@@ -169,3 +169,20 @@ def test_evaluate_variants() -> None:
 
 def test_run_type_used() -> None:
     assert isinstance(make_run("2026-W41", ()), TriageRun)
+
+
+def test_silence_counts_for_nothing_by_default() -> None:
+    examples = synthetic(8, 20, seed=7, signal=True)
+    silent = [
+        e.model_copy(update={"kind": "weak_negative", "item_id": f"w:{e.item_id}"})
+        for e in examples
+    ]
+    cfg = CFG.model_copy(update={"weak_negative_weight": LearningConfig().weak_negative_weight})
+    _, with_silence = fit_scoring(examples + silent, cfg, FIXED, TODAY)
+    _, without = fit_scoring(examples, cfg, FIXED, TODAY)
+    assert with_silence == without
+
+
+def test_already_known_is_not_a_label() -> None:
+    run = make_run("2026-W38", (shown("a:known"),), NOW - timedelta(days=30))
+    assert build_examples([run], [event("a:known", 0)], NOW, 14) == []

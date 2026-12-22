@@ -15,6 +15,7 @@ from auto_biblio.publish.view import (
     KBChanges,
     KBLinks,
     NoteLink,
+    build_picks_view,
     build_view,
     kb_changes,
     note_links,
@@ -23,6 +24,7 @@ from auto_biblio.repo_config.profile import Profile
 from auto_biblio.store.analysis import AnalysisStore
 from auto_biblio.store.items import ItemStore
 from auto_biblio.store.kb import KBStore
+from auto_biblio.store.picks import PickStore
 from auto_biblio.store.runs import RunStore
 from auto_biblio.store.triage import TriageStore
 
@@ -49,6 +51,7 @@ class DigestStage:
         kb: KBStore | None = None,
         analyses: AnalysisStore | None = None,
         site_url: str | None = None,
+        picks: PickStore | None = None,
     ) -> None:
         """Build the stage.
 
@@ -64,9 +67,11 @@ class DigestStage:
             kb: The knowledge base, to link items to their notes.
             analyses: Analysis journals, for the knowledge base changes of the week.
             site_url: Address of the published site; links go to GitHub without it.
+            picks: Weekly pick journals: a week that has one only shows its picks.
         """
         self._links = KBLinks(repo=repo, site_url=site_url)
         self._kb = kb
+        self._picks = picks
         self._analyses = analyses
         self._triage = triage
         self._items = items
@@ -96,16 +101,32 @@ class DigestStage:
             raise TriageRunMissingError(week)
         items = {s.item_id: item for s in run.selected() if (item := self._items.get(s.item_id))}
         reports = self._runs.recent_reports(self._clock() - timedelta(days=HEALTH_DAYS))
-        view = build_view(
-            run,
-            items,
-            self._profile,
-            HealthSummary.from_runs(reports),
-            self._repo,
-            notes=self._note_links(run),
-            changes=self._changes(run.week),
-            online_url=self._links.digest(run.week),
-        )
+        health = HealthSummary.from_runs(reports)
+        notes = self._note_links(run)
+        online_url = self._links.digest(run.week)
+        picks = self._picks.read(run.week) if self._picks is not None else None
+        if picks is not None:
+            view = build_picks_view(
+                run,
+                picks,
+                items,
+                self._profile,
+                health,
+                self._repo,
+                notes=notes,
+                online_url=online_url,
+            )
+        else:
+            view = build_view(
+                run,
+                items,
+                self._profile,
+                health,
+                self._repo,
+                notes=notes,
+                changes=self._changes(run.week),
+                online_url=online_url,
+            )
         html, text = render_digest(view)
         mail = Mail(subject=f"Veille IA — {run.week}", html=html, text=text, to=self._to or "")
         if dry_run_path is not None:

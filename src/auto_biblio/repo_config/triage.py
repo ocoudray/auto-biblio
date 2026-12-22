@@ -48,7 +48,8 @@ class LearningConfig(_Frozen):
     min_reliable_labels: int = Field(default=50, ge=2)
     min_per_polarity: int = Field(default=10, ge=1)
     min_auc: float = Field(default=0.65, ge=0.0, le=1.0)
-    weak_negative_weight: float = Field(default=0.2, ge=0.0, le=1.0)
+    weak_negative_weight: float = Field(default=0.0, ge=0.0, le=1.0)
+    """Weight of an item shown without reaction; 0: silence is not an opinion."""
     weak_negative_grace_days: int = Field(default=14, ge=0)
     cv_folds: int = Field(default=5, ge=2)
 
