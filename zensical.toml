@@ -28,6 +28,7 @@ nav = [
     { "Wiki spec" = "superpowers/specs/2026-10-17-wiki-design.md" },
     { "Wiki plan" = "superpowers/plans/2026-10-17-wiki.md" },
     { "Scouting spec" = "superpowers/specs/2026-12-23-reperage-idees-design.md" },
+    { "Scouting plan" = "superpowers/plans/2026-12-23-reperage-idees.md" },
   ] },
   { "Reference" = "reference/index.md" },
   { "Coverage" = "coverage.md" },

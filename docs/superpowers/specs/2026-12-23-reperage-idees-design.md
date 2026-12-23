@@ -1,7 +1,7 @@
 # Repérage des idées marquantes — conception
 
 - **Date** : 2026-12-23
-- **Statut** : approche validée, document en attente de relecture
+- **Statut** : approche validée
 - **Portée** : `auto-biblio` (code) et `auto-biblio-data` (configuration, workflows)
 - **Prérequis** : le comité de lecture (#15), en place depuis le 2026-12-22
 
@@ -129,7 +129,8 @@ sauf retour au goût du jour, comme aujourd'hui.
 1. **Repérage, 45 places** : `impact` ≥ 3, par impact, puis popularité, puis score actuel.
 2. **Popularité, 15 places** : les plus populaires de la fenêtre, si `impact` ≥ 1 ou s'ils n'ont pas
    été repérés. C'est le filet de sécurité quand Haiku se trompe, et la voie de rattrapage d'un
-   article qui perce après sa sortie. La règle sur l'impact écarte l'actualité sans rapport.
+   article qui perce après sa sortie. Les places tournent entre papiers, dépôts et discussions, pour
+   que les plus nombreux ne prennent pas tout. La règle sur l'impact écarte l'actualité sans rapport.
 3. **Thèmes, 20 places et toutes celles restées libres** : la présélection actuelle.
 
 Un contenu déjà jugé une semaine précédente, mais non retenu, ne revient que par la popularité.
@@ -207,9 +208,9 @@ acceptée mais ignorée, avec un avertissement, pour ne pas bloquer une ancienne
 
 - modèle `haiku` : `claude-agent:claude-haiku-5-5`, lots de 60 ;
 - chaîne `scout: [haiku, flash-lite, flash-lite-3.1]` et `triage: [opus, flash-lite,
-  flash-lite-3.1, gemma]`. La taille des lots du triage devient un réglage du rôle (20) : elle vient
-  aujourd'hui du premier modèle de la chaîne, et vaut 1 pour Opus ;
-- `scout_budget.tokens: 1000000` par jour, distinct du budget hebdomadaire ;
+  flash-lite-3.1, gemma]`. La taille des lots vient du premier modèle de la chaîne : celle d'Opus
+  passe de 1 à 20 ;
+- `scout_budget.tokens: 1000000` par exécution, distinct du budget hebdomadaire ;
 - `weekly_budget.tokens` : de 600 000 à 900 000, pour les 6 analyses possibles.
 
 **Volumes attendus**, estimés à 4 caractères par token :
@@ -269,8 +270,9 @@ lancement reste une décision du lecteur.
 
 ## 10. Ordre de livraison
 
-1. **`auto-biblio`, PR 1** : `scout`, son journal, sa configuration et le mode de répétition.
-2. **`auto-biblio`, PR 2** : 80 candidats, `triage_v2`, `landmark`, `pick_v2`, mail et site.
+1. **`auto-biblio`, PR 1** : `scout`, son journal, sa configuration.
+2. **`auto-biblio`, PR 2** : 80 candidats, `triage_v2`, `landmark`, `pick_v2`, mail, site et mode
+   de répétition, qui a besoin de toute la chaîne.
 3. **`auto-biblio-data`, PR 3** : workflow de répétition seul, avec sa propre épingle et sa propre
    configuration. Lancement sur W46 et W51, puis ajustement des consignes.
 4. **`auto-biblio-data`, PR 4**, une fois la répétition acceptée : configuration, workflows et
