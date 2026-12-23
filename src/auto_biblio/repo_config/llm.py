@@ -1,4 +1,4 @@
-"""LLM configuration (`config/llm.yaml`): model catalogue, chains per role and weekly budget."""
+"""LLM configuration (`config/llm.yaml`): model catalogue, chains per role and budgets."""
 
 import math
 from typing import Annotated, Literal, Self
@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from auto_biblio.domain.errors import ConfigError
 
-Role = Literal["triage", "pick", "short_note", "deep_analysis", "synthesis", "wiki_link"]
+Role = Literal["scout", "triage", "pick", "short_note", "deep_analysis", "synthesis", "wiki_link"]
 """What a model is used for."""
 
 LLM_PATH = "config/llm.yaml"
@@ -91,7 +91,7 @@ class ModelSpec(BaseModel):
 
 
 class Budget(BaseModel):
-    """Weekly spending caps."""
+    """Spending caps."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -110,6 +110,8 @@ class LLMConfig(BaseModel):
     models: dict[str, ModelSpec]
     chains: dict[Role, Chain]
     weekly_budget: Budget
+    scout_budget: Budget = Budget(usd=0, tokens=1_000_000)
+    """Caps of one scouting run, apart from the weekly budget of the other steps."""
 
     @model_validator(mode="after")
     def _chains_reference_known_models(self) -> Self:
