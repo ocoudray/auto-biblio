@@ -10,6 +10,7 @@ import numpy as np
 from pydantic import BaseModel
 
 from auto_biblio.domain.errors import ProviderUnavailableError
+from auto_biblio.domain.scout import ScoutBatch
 from auto_biblio.domain.triage import LLMUsage, TriageBatch
 from auto_biblio.embeddings import Vector
 from auto_biblio.llm import LLMResult, LLMTask
@@ -69,6 +70,18 @@ def verdicts_for(task: LLMTask[TriageBatch]) -> TriageBatch:
     return TriageBatch.model_validate({"verdicts": verdicts})
 
 
+def scouting_for(task: LLMTask[ScoutBatch]) -> dict[str, object]:
+    """Answer a scouting task: "breakthrough" in a title scores 5, "hype" 0, the rest 2."""
+    items: list[dict[str, str]] = json.loads(task.user_prompt.split("\n", 1)[1])
+    verdicts: list[dict[str, object]] = []
+    for item in items:
+        title = item["title"].lower()
+        impact = 5 if "breakthrough" in title else 0 if "hype" in title else 2
+        reason = f"About {title}." if impact == 5 else None
+        verdicts.append({"ref": item["ref"], "impact": impact, "kind": "method", "reason": reason})
+    return {"verdicts": verdicts}
+
+
 class FakeRunner:
     """`ModelRunner` answering triage tasks with `verdicts_for`; counts its calls."""
 
@@ -94,7 +107,9 @@ def ignore_fallback(_role: str, _model_id: str, _reason: str) -> None:
     """Fallback hook that does nothing."""
 
 
-def answer_for(task: LLMTask[BaseModel]) -> dict[str, object]:
+def answer_for(  # noqa: PLR0911 - one answer per kind of task
+    task: LLMTask[BaseModel],
+) -> dict[str, object]:
     """Answer any task of the pipeline like a sensible model."""
     name = task.output_type.__name__
     if name == "LinkBatch":
@@ -112,6 +127,8 @@ def answer_for(task: LLMTask[BaseModel]) -> dict[str, object]:
             ],
             "passed_over": "Rien de neuf ailleurs.",
         }
+    if name == "ScoutBatch":
+        return scouting_for(cast("LLMTask[ScoutBatch]", task))
     if name == "TriageBatch":
         return verdicts_for(cast("LLMTask[TriageBatch]", task)).model_dump()
     short: dict[str, object] = {
