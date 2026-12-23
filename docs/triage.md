@@ -8,14 +8,29 @@ ranked and justified selection; `auto-biblio digest` mails it. The full design i
 ## Pipeline
 
 ```
-DAILY (no LLM)   collect → signals refresh → feedback ingest → health
-WEEKLY           triage: window → embed → features → preselection → context → LLM → selection
+DAILY            collect → signals refresh → feedback ingest → scout (LLM) → health
+WEEKLY           scout: what the daily runs left
+                 triage: window → embed → features → preselection → context → LLM → selection
                  digest: journal → HTML + text → SMTP
 ```
 
 `triage` writes `state/triage/<ISO week>.json`, the journal of every candidate (selected or
 not) with the features, LLM verdict and score that decided its fate. `digest` only reads that
 journal: if the mail fails, re-run `digest` alone.
+
+## Scouting
+
+`auto-biblio scout` has a fast model (Claude Haiku by default) read the title and the abstract
+of **every** item first seen during the last `window_days` days. Each gets an **impact** from 0
+(not about AI) to 5 (could change how things are done across a large part of AI), whatever its
+popularity, its authors or its distance to the themes. A bold claim with little support is
+rated for what it would change if it holds. The verdicts are journaled for now: the selection
+below does not use them yet.
+
+The journal is `state/scout/<month>.jsonl`, one line per item, saved after each batch. An item
+is read once; what a run could not read (time limit, failed models, `scout_budget` reached in
+`config/llm.yaml`) is read by the next one. A failed run shows up in the pipeline health of the
+digest and never blocks it.
 
 ## Fairness across sources
 

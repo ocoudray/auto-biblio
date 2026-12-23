@@ -20,6 +20,7 @@ from auto_biblio.publish import Mail
 from auto_biblio.repo_config.loader import RepoConfig
 from auto_biblio.sources import Source, SourceFactory
 from auto_biblio.store.items import ItemStore
+from auto_biblio.store.scout import ScoutStore
 from auto_biblio.store.triage import TriageStore
 from auto_biblio.website.builder import SiteBuilder
 from auto_biblio.wiring import Services
@@ -145,7 +146,8 @@ LLM_YAML = """
 models:
   m: {id: "test:m", input_usd_per_mtok: 0, output_usd_per_mtok: 0, batch_size: 10}
 chains:
-  {triage: [m], pick: [m], short_note: [m], deep_analysis: [m], synthesis: [m], wiki_link: [m]}
+  {scout: [m], triage: [m], pick: [m], short_note: [m], deep_analysis: [m], synthesis: [m],
+   wiki_link: [m]}
 weekly_budget: {usd: 0, tokens: 1000000}
 """
 
@@ -283,6 +285,35 @@ def test_pick_reports_a_failed_model(triage_dir: Path) -> None:
     result = runner.invoke(app, ["pick", *where])
     assert result.exit_code == 6
     assert "every model of the 'pick' chain failed" in result.stderr
+
+
+def test_scout_command(triage_dir: Path) -> None:
+    where = ["--data-dir", str(triage_dir)]
+    result = runner.invoke(app_with(), ["scout", *where])
+    assert result.exit_code == 0, result.output
+    assert "scout: ok (4 to read, 4 read)" in result.output
+    assert len(ScoutStore.open(triage_dir / "state").all()) == 4
+    assert not (triage_dir / "state" / "llm_cache").exists()
+
+
+def test_scout_reports_a_failed_model(triage_dir: Path) -> None:
+    def runner_down(_settings: Settings) -> PipelineRunner:
+        return PipelineRunner({"test:m": {"scout"}})
+
+    failing = replace(services(), model_runner=runner_down)
+    app = create_app(factory_of(), clock=lambda: NOW, services=failing, http_client=offline)
+    result = runner.invoke(app, ["scout", "--data-dir", str(triage_dir)])
+    assert result.exit_code == 7
+    assert "scout: failed (4 to read, 0 read)" in result.output
+    assert "every model of the 'scout' chain failed" in result.stderr
+
+
+def test_scout_needs_its_chain(triage_dir: Path) -> None:
+    path = triage_dir / "config" / "llm.yaml"
+    path.write_text(LLM_YAML.replace("scout: [m], ", ""))
+    result = runner.invoke(app_with(), ["scout", "--data-dir", str(triage_dir)])
+    assert result.exit_code == 1
+    assert "no chain for role(s) scout" in result.stderr
 
 
 def test_digest_sends(triage_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:

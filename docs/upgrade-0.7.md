@@ -59,3 +59,16 @@ models can run on a [Claude subscription](triage.md#claude-subscription).
 4. **`config/triage.yaml`.** Set `learning.weak_negative_weight` to 0: an item shown without
    reaction no longer counts against its topic.
 5. **`daily.yml`.** Pin the same version as `weekly.yml`: it reads the new 🔁 reaction.
+
+A daily [scouting](triage.md#scouting) step now has Claude Haiku read every new item. Pin the
+new version first: an older one rejects the new keys of `config/llm.yaml`.
+
+1. **`config/llm.yaml`.** Add the `haiku` model, the `scout` chain and `scout_budget`, and set
+   `max_output_tokens: 8192` on the two Flash-Lite models.
+2. **`daily.yml`.** Add the `Install Claude Code` and `Scout` steps before `Commit state`, and
+   set the job's `timeout-minutes` to 45.
+3. **`weekly.yml`.** Move `Install Claude Code` before `Triage`, add the `Scout` step between
+   them, and set the job's `timeout-minutes` to 90.
+
+Scouting draws on the limits of the Claude subscription every day. If that is too much, give the
+`scout` chain an API model or only the Flash-Lite ones.

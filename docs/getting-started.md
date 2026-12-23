@@ -30,7 +30,7 @@ auto-biblio validate-config
 | `config/llm.yaml` | Models used by the triage, fallback chain and weekly budget |
 | `config/triage.yaml` | Every decision constant of the triage (see [Triage](triage.md)) |
 | `config/analysis.yaml` | Notes and theme pages (see [Knowledge base](knowledge-base.md)) |
-| `.github/workflows/daily.yml` | Daily collection, signal refresh and feedback ingestion at 05:00 UTC |
+| `.github/workflows/daily.yml` | Daily collection, signal refresh, feedback ingestion and scouting at 05:00 UTC |
 | `.github/workflows/weekly.yml` | Weekly triage, analysis and digest, Sunday 05:30 UTC |
 | `.github/workflows/wiki-check.yml` | Checks every pull request that touches `wiki/` (see [Knowledge wiki](wiki.md)) |
 | `.claude/skills/wiki-*/SKILL.md` | Claude Code skills that plan, draft and revise wiki pages |

@@ -40,6 +40,7 @@ from auto_biblio.stages.digest import DigestStage
 from auto_biblio.stages.feedback import FeedbackStage
 from auto_biblio.stages.pick import PickStage
 from auto_biblio.stages.refresh import SignalRefreshStage
+from auto_biblio.stages.scout import ScoutStage
 from auto_biblio.stages.site import SiteStage
 from auto_biblio.stages.triage import TriageStage
 from auto_biblio.stages.wiki_link import WikiLinkStage
@@ -50,6 +51,7 @@ from auto_biblio.store.items import ItemStore
 from auto_biblio.store.kb import KBStore
 from auto_biblio.store.picks import PickStore
 from auto_biblio.store.runs import RunStore
+from auto_biblio.store.scout import ScoutStore
 from auto_biblio.store.signals import SignalStore
 from auto_biblio.store.triage import TriageStore
 from auto_biblio.store.wiki import WikiStore
@@ -63,6 +65,7 @@ EXIT_HEALTH_ALERT = 3
 EXIT_MAIL_FAILED = 4
 EXIT_SITE_FAILED = 5
 EXIT_PICK_FAILED = 6
+EXIT_SCOUT_FAILED = 7
 HF_INTERVAL_S = 0.5
 FULLTEXT_CACHE = Path(".cache/fulltext")
 WEEK_PATTERN = re.compile(r"^\d{4}-W\d{2}$")
@@ -245,6 +248,33 @@ def create_app(  # noqa: C901, PLR0915 - one nested function per command keeps t
             f"{report.ingested} ingested, {report.already_known} already known, "
             f"{report.invalid} invalid, {report.close_errors} update errors"
         )
+
+    @app.command()
+    def scout(data_dir: DataDirOption = None) -> None:
+        """Read every new item with a fast model and rate its possible impact."""
+        root = data_dir or settings.data_dir
+        config = _load_config(root)
+        state = root / "state"
+        try:
+            llm_config = usable_llm_config(config.require_llm(), settings)
+            stage = ScoutStage(
+                config.model_copy(update={"llm": llm_config}),
+                ItemStore.open(state),
+                ScoutStore.open(state),
+                RunStore(state),
+                llm_factory=llm_factory(
+                    services.model_runner(settings), llm_config, state, cached=False
+                ),
+                clock=clock,
+            )
+        except ConfigError as exc:
+            raise _fail(str(exc), EXIT_CONFIG_ERROR) from exc
+        (report,) = stage.run().sources
+        typer.echo(f"scout: {report.status} ({report.received} to read, {report.new} read)")
+        if report.status == "failed":
+            raise _fail(report.error or "no item read", EXIT_SCOUT_FAILED)
+        if report.error:
+            typer.echo(f"degraded: {report.error}")
 
     @app.command()
     def triage(data_dir: DataDirOption = None, week: WeekOption = None) -> None:
