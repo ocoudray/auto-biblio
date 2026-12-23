@@ -23,6 +23,9 @@ jobs:
       AUTO_BIBLIO_DATA_REPO: $${{ github.repository }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The run may have waited for another one: start from the state that one pushed.
+          ref: $${{ github.ref_name }}
       - uses: astral-sh/setup-uv@v6
       - name: Install auto-biblio
         run: uv tool install git+https://github.com/ocoudray/auto-biblio@v$version

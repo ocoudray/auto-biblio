@@ -3,9 +3,9 @@
 from collections import Counter
 from collections.abc import Container, Iterable, Sequence
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal, get_args
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict
+from pydantic import AwareDatetime, BaseModel, BeforeValidator, ConfigDict
 
 from auto_biblio.domain.errors import LLMOutputInvalidError
 from auto_biblio.domain.ids import ItemId
@@ -16,6 +16,11 @@ ScoutKind = Literal["architecture", "method", "result", "claim", "tool", "resour
 MAX_IMPACT = 5
 
 
+def _known_kind(value: object) -> object:
+    # An unexpected kind is not worth reading a whole batch again.
+    return value if value in get_args(ScoutKind) else "other"
+
+
 class ScoutVerdict(BaseModel):
     """The LLM's opinion on one item of a batch."""
 
@@ -24,7 +29,7 @@ class ScoutVerdict(BaseModel):
 
     ref: str
     impact: int
-    kind: ScoutKind
+    kind: Annotated[ScoutKind, BeforeValidator(_known_kind)]
     reason: str | None = None
 
 

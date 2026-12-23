@@ -40,7 +40,7 @@ from auto_biblio.stages.digest import DigestStage
 from auto_biblio.stages.feedback import FeedbackStage
 from auto_biblio.stages.pick import PickStage
 from auto_biblio.stages.refresh import SignalRefreshStage
-from auto_biblio.stages.scout import ScoutStage
+from auto_biblio.stages.scout import GIVE_UP_AFTER, ScoutStage
 from auto_biblio.stages.site import SiteStage
 from auto_biblio.stages.triage import TriageStage
 from auto_biblio.stages.wiki_link import WikiLinkStage
@@ -250,7 +250,12 @@ def create_app(  # noqa: C901, PLR0915 - one nested function per command keeps t
         )
 
     @app.command()
-    def scout(data_dir: DataDirOption = None) -> None:
+    def scout(
+        data_dir: DataDirOption = None,
+        max_minutes: Annotated[
+            int, typer.Option("--max-minutes", min=1, help="Start no batch after this time.")
+        ] = 14,
+    ) -> None:
         """Read every new item with a fast model and rate its possible impact."""
         root = data_dir or settings.data_dir
         config = _load_config(root)
@@ -263,9 +268,14 @@ def create_app(  # noqa: C901, PLR0915 - one nested function per command keeps t
                 ScoutStore.open(state),
                 RunStore(state),
                 llm_factory=llm_factory(
-                    services.model_runner(settings), llm_config, state, cached=False
+                    services.model_runner(settings),
+                    llm_config,
+                    state,
+                    cached=False,
+                    give_up_after=GIVE_UP_AFTER,
                 ),
                 clock=clock,
+                time_limit=timedelta(minutes=max_minutes),
             )
         except ConfigError as exc:
             raise _fail(str(exc), EXIT_CONFIG_ERROR) from exc

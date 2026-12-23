@@ -112,7 +112,7 @@ class ChainExhaustedError(AutoBiblioError):
 
 
 class BudgetExhaustedError(AutoBiblioError):
-    """A call would exceed the weekly budget."""
+    """A call would exceed the budget."""
 
     def __init__(self, limit: Literal["usd", "tokens"], needed: float, remaining: float) -> None:
         """Build the error.

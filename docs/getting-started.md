@@ -77,6 +77,7 @@ A second run on the same day changes nothing in `items/` and `signals/`.
 ```bash
 auto-biblio signals refresh              # re-read stars and upvotes of recent items
 auto-biblio feedback ingest              # record the 👍/🔁/👎 issues and close them
+auto-biblio scout                        # read every new item and rate its impact (LLM)
 auto-biblio triage                       # rank this week's items (LLM, within budget)
 auto-biblio triage --week 2026-W41       # re-run a week: cached answers cost nothing
 auto-biblio pick                         # choose the 0 to 3 items worth reading
@@ -97,6 +98,7 @@ auto-biblio health                       # fail if no triage ran for alert_after
 | 4 | `digest`: the mail could not be sent |
 | 5 | `site build`: the site generator failed |
 | 6 | `pick`: no model answered, or the weekly budget is spent |
+| 7 | `scout`: there were items to read and none was |
 
 See [Triage](triage.md) for how items are ranked, and [Upgrade to 0.2](upgrade-0.2.md) to set
 up an existing data repository.

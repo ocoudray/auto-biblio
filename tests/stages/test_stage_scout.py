@@ -8,12 +8,13 @@ from pydantic import BaseModel
 
 from auto_biblio.domain.errors import ConfigError, ProviderUnavailableError
 from auto_biblio.domain.ids import ItemId
+from auto_biblio.domain.models import Clock
 from auto_biblio.llm import LLMResult, LLMTask
 from auto_biblio.repo_config.llm import LLMConfig, ModelSpec
 from auto_biblio.repo_config.loader import RepoConfig
 from auto_biblio.repo_config.profile import Profile
 from auto_biblio.repo_config.sources import SourcesConfig
-from auto_biblio.stages.scout import ScoutStage
+from auto_biblio.stages.scout import GIVE_UP_AFTER, ScoutStage
 from auto_biblio.store.items import ItemStore
 from auto_biblio.store.runs import RunStore
 from auto_biblio.store.scout import ScoutStore
@@ -51,13 +52,14 @@ def seed(tmp_path: Path, *titles: str) -> None:
     items.flush()
 
 
-def build(
+def build(  # noqa: PLR0913 - each argument sets one input of the stage
     tmp_path: Path,
     runner: PipelineRunner,
     *,
     chain: tuple[str, ...] = ("m",),
     role: str = "scout",
     tokens: int = 1_000_000,
+    clock: Clock = lambda: NOW,
 ) -> ScoutStage:
     llm = LLMConfig.model_validate(
         {
@@ -72,8 +74,9 @@ def build(
         ItemStore.open(tmp_path),
         ScoutStore.open(tmp_path),
         RunStore(tmp_path),
-        llm_factory=llm_factory(runner, llm, tmp_path, cached=False),
-        clock=lambda: NOW,
+        llm_factory=llm_factory(runner, llm, tmp_path, cached=False, give_up_after=GIVE_UP_AFTER),
+        clock=clock,
+        time_limit=timedelta(minutes=14),
     )
 
 
@@ -140,6 +143,25 @@ def test_the_budget_stops_the_run(tmp_path: Path) -> None:
     assert source.status == "failed"
     assert source.error is not None
     assert "budget" in source.error
+
+
+def test_the_time_limit_stops_the_run_and_leaves_a_report(tmp_path: Path) -> None:
+    seed(tmp_path, "One", "Two", "Three", "Four", "Five")
+    runner = PipelineRunner()
+    # Each batch takes ten minutes: the third would start after the limit.
+    clock: Clock = lambda: NOW + timedelta(minutes=10 * len(runner.calls))  # noqa: E731
+    (source,) = build(tmp_path, runner, clock=clock).run().sources
+    assert len(runner.calls) == 2
+    assert (source.status, source.received, source.new) == ("partial", 5, 4)
+    assert source.error == "time limit reached, 1 left for the next run"
+
+
+def test_a_slow_model_is_given_up_for_the_run(tmp_path: Path) -> None:
+    seed(tmp_path, *(f"Item {n}" for n in range(1, 8)))
+    runner = PipelineRunner({"t:m": {"scout"}})
+    (source,) = build(tmp_path, runner, chain=("m", "n")).run().sources
+    assert source.new == 7
+    assert len(runner.calls) == 4 + 2  # four batches, and only two attempts of the failing model
 
 
 def test_a_fallback_is_reported_without_failing_the_run(tmp_path: Path) -> None:

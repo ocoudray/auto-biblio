@@ -69,6 +69,9 @@ new version first: an older one rejects the new keys of `config/llm.yaml`.
    set the job's `timeout-minutes` to 45.
 3. **`weekly.yml`.** Move `Install Claude Code` before `Triage`, add the `Scout` step between
    them, and set the job's `timeout-minutes` to 90.
+4. **Both workflows.** Give `actions/checkout` the `ref` shown in the new files. On Sunday
+   the weekly run may wait for the daily one; without `ref` it would start from the commit
+   of its trigger, conflict with the scouting journal just pushed and lose the week's state.
 
 Scouting draws on the limits of the Claude subscription every day. If that is too much, give the
 `scout` chain an API model or only the Flash-Lite ones.

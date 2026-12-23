@@ -225,10 +225,11 @@ acceptée mais ignorée, avec un avertissement, pour ne pas bloquer une ancienne
 | Analyses approfondies | 27 000 tokens lus en moyenne par analyse en W52 |
 
 **`daily.yml`** : installation de Claude Code, puis `scout` après `Ingest feedback` et avant
-`Commit state`. L'étape a 20 min au plus et `continue-on-error` ; le job passe de 30 à 45 min. Le
+`Commit state`. L'étape a 20 min au plus et `continue-on-error` ; le job passe de 30 à 45 min. Aucun lot ne
+commence après 14 min, pour que l'étape finisse d'elle-même avec un rapport. Le
 jeton n'est donné qu'à cette étape.
 
-**`weekly.yml`** : installation de Claude Code avancée avant le triage, puis `scout` (15 min au
+**`weekly.yml`** : installation de Claude Code avancée avant le triage, puis `scout` (20 min au
 plus, `continue-on-error`) et `triage` avec le jeton. Le job passe de 60 à 90 min.
 
 **Sécurité** : isolation actuelle inchangée (aucun outil, dossier vide, aucun autre secret). Un

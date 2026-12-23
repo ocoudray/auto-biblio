@@ -171,9 +171,20 @@ def test_weekly_catches_up_on_the_scouting_before_the_triage(tmp_path: Path) -> 
     job = workflow_job(tmp_path, "weekly.yml", "triage")
     steps = steps_of(job)
     assert job["timeout-minutes"] == 90
-    assert steps["Scout"]["timeout-minutes"] == 15
+    assert steps["Scout"]["timeout-minutes"] == 20
     assert steps["Scout"]["continue-on-error"] is True
     assert steps["Scout"]["run"] == "auto-biblio scout"
+
+
+@pytest.mark.parametrize(("file", "job"), [("daily.yml", "collect"), ("weekly.yml", "triage")])
+def test_a_run_that_waited_starts_from_the_latest_state(
+    tmp_path: Path, file: str, job: str
+) -> None:
+    # On Sunday the weekly run may wait for the daily one: by default it would check out the
+    # commit of its trigger, and conflict with the state the daily run has just pushed.
+    checkout = workflow_job(tmp_path, file, job)["steps"][0]
+    assert checkout["uses"] == "actions/checkout@v4"
+    assert checkout["with"] == {"ref": "${{ github.ref_name }}"}
 
 
 def test_scouting_models(tmp_path: Path) -> None:

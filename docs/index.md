@@ -5,10 +5,11 @@ releases, blog posts and community discussions, deduplicates them across sources
 them against an interest profile into a weekly digest, and maintains a living knowledge base
 of notes and theme pages.
 
-**Status:** sub-projects 1 to 3 are implemented:
+**Status:** sub-projects 1 to 3 are implemented, and a first part of the scouting:
 
 - *foundation and collection*: a daily, LLM-free collection from arXiv, Hugging Face Daily
   Papers, GitHub, Hacker News and RSS feeds into a separate data repository;
+- *scouting*: a daily reading of every new item by a fast LLM, which rates its impact;
 - *triage*: a weekly ranking with local embeddings, fair percentiles across sources, a cheap
   LLM within a budget, and a raw digest by mail whose 👍/👎 feedback trains the scoring;
 - *analysis and knowledge base*: notes (deep ones from the full text), a theme page rewritten

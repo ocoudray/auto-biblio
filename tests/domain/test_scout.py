@@ -40,6 +40,11 @@ def test_validation_rejects_wrong_refs_and_scores(answer: ScoutBatch, problem: s
     assert problem in str(excinfo.value)
 
 
+def test_an_unknown_kind_does_not_reject_the_batch() -> None:
+    answer = '{"verdicts": [{"ref": "s01", "impact": 4, "kind": "dataset"}]}'
+    assert ScoutBatch.model_validate_json(answer).verdicts[0].kind == "other"
+
+
 def test_pending_is_recent_unjudged_not_excluded_oldest_first() -> None:
     old = make_item(item_id="arxiv:1", seen_at=NOW - timedelta(days=8))
     late = make_item(item_id="arxiv:2", seen_at=NOW)

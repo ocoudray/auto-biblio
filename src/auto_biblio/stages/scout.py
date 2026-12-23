@@ -3,7 +3,7 @@
 import logging
 from collections import Counter
 from collections.abc import Sequence
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from auto_biblio.domain.budget import BudgetLedger
 from auto_biblio.domain.errors import BudgetExhaustedError, ChainExhaustedError
@@ -20,6 +20,10 @@ from auto_biblio.store.scout import ScoutStore
 
 logger = logging.getLogger(__name__)
 
+GIVE_UP_AFTER = 2
+"""Failures in a row after which a model is skipped: waiting for it at each batch would use up
+the time of the run while the next model of the chain works."""
+
 
 class ScoutStage:
     """Reads the items of the window that were never read, oldest first."""
@@ -33,6 +37,7 @@ class ScoutStage:
         *,
         llm_factory: LLMFactory,
         clock: Clock,
+        time_limit: timedelta,
     ) -> None:
         """Build the stage.
 
@@ -44,6 +49,8 @@ class ScoutStage:
             runs: Where the run report goes.
             llm_factory: Builds the LLM of the run from its budget ledger and fallback hook.
             clock: Current time provider.
+            time_limit: No batch starts after this time, so that the run ends by itself, with
+                a report, before the workflow cuts it.
 
         Raises:
             ConfigError: If `llm.yaml` is missing or lacks a `scout` chain.
@@ -56,6 +63,7 @@ class ScoutStage:
         self._runs = runs
         self._llm_factory = llm_factory
         self._clock = clock
+        self._time_limit = time_limit
 
     def run(self) -> RunReport:
         """Read the pending items batch by batch and write the run report.
@@ -77,7 +85,7 @@ class ScoutStage:
             fallbacks[f"{model_id} ({reason})"] += 1
 
         llm = self._llm_factory(BudgetLedger(self._llm_config.scout_budget), on_fallback)
-        read, errors = self._read_all(llm, todo)
+        read, errors = self._read_all(llm, todo, started + self._time_limit)
         notes = [*errors, *(f"fallback x{times}: {name}" for name, times in fallbacks.items())]
         report = RunReport(
             run_id=f"{started:%Y%m%dT%H%M%SZ}-scout",
@@ -98,11 +106,17 @@ class ScoutStage:
         logger.info("scout: %d of %d items read", read, len(todo))
         return report
 
-    def _read_all(self, llm: StructuredLLM, todo: Sequence[Item]) -> tuple[int, list[str]]:
+    def _read_all(
+        self, llm: StructuredLLM, todo: Sequence[Item], deadline: datetime
+    ) -> tuple[int, list[str]]:
         read = 0
         errors: list[str] = []
         size = self._llm_config.chain("scout")[0].batch_size
         for start in range(0, len(todo), size):
+            if self._clock() >= deadline:
+                logger.warning("scouting stopped: time limit reached")
+                errors.append(f"time limit reached, {len(todo) - start} left for the next run")
+                break
             batch = todo[start : start + size]
             try:
                 records = self._read(llm, batch)

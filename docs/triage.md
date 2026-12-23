@@ -28,8 +28,9 @@ rated for what it would change if it holds. The verdicts are journaled for now: 
 below does not use them yet.
 
 The journal is `state/scout/<month>.jsonl`, one line per item, saved after each batch. An item
-is read once; what a run could not read (time limit, failed models, `scout_budget` reached in
-`config/llm.yaml`) is read by the next one. A failed run shows up in the pipeline health of the
+is read once; what a run could not read (`--max-minutes`, 14 by default, failed models,
+`scout_budget` reached in `config/llm.yaml`) is read by the next one. A model that fails
+twice in a row is skipped for the rest of the run. A failed run shows up in the pipeline health of the
 digest and never blocks it.
 
 ## Fairness across sources
