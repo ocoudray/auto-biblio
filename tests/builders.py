@@ -103,6 +103,8 @@ def make_verdict(
         "novelty": "high",
         "confidence": "medium",
         "reason": "Short reason.",
+        "impact": 2,
+        "evidence": "partial",
     }
     return TriageVerdict.model_validate(base | overrides)
 

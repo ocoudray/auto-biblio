@@ -3,7 +3,8 @@ from builders import make_item, make_verdict
 
 from auto_biblio.domain.errors import LLMOutputInvalidError
 from auto_biblio.domain.triage import TriageBatch, TriageInput
-from auto_biblio.llm.prompts.triage_v1 import make_batches, system_prompt, to_inputs, triage_task
+from auto_biblio.llm.prompts.scout_v1 import IMPACT_SCALE
+from auto_biblio.llm.prompts.triage_v2 import make_batches, system_prompt, to_inputs, triage_task
 from auto_biblio.repo_config.profile import Theme
 
 THEMES = (
@@ -26,6 +27,19 @@ def test_system_prompt_lists_every_theme() -> None:
     assert "id: agentic" in prompt
     assert "description: Agent harnesses and MCP." in prompt
     assert "id: rag" in prompt
+
+
+def test_system_prompt_defines_impact_and_evidence() -> None:
+    prompt = system_prompt(THEMES)
+    assert IMPACT_SCALE in prompt
+    for value in ("solid", "partial", "claim_only"):
+        assert value in prompt
+
+
+def test_the_jury_sees_neither_popularity_nor_the_scouting_rating() -> None:
+    prompt = triage_task(inputs(1), THEMES).user_prompt
+    assert "popularity" not in prompt
+    assert "impact" not in prompt
 
 
 def test_refs_are_sequential() -> None:
@@ -51,4 +65,4 @@ def test_prompt_is_deterministic() -> None:
     first, second = triage_task(inputs(2), THEMES), triage_task(inputs(2), THEMES)
     assert first.user_prompt == second.user_prompt
     assert first.system_prompt == second.system_prompt
-    assert first.prompt_version == "triage_v1"
+    assert first.prompt_version == "triage_v2"

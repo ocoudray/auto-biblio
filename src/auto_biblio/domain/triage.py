@@ -14,7 +14,15 @@ MAX_REASON_WORDS = 30
 
 ItemType = Literal["advance", "tool", "survey", "opinion", "other"]
 Level = Literal["low", "medium", "high"]
-Slot = Literal["theme", "discovery"]
+Evidence = Literal["solid", "partial", "claim_only"]
+"""How well the text shown supports its claims, best first."""
+Slot = Literal["theme", "discovery", "landmark"]
+"""`discovery` only remains in journals written before the landmark ideas."""
+CandidateVia = Literal["scout", "popular", "profile"]
+"""Which places a candidate came through."""
+
+MAX_IMPACT = 5
+"""Top of the impact scale, shared by the scouting and the jury."""
 
 
 class TriageInput(BaseModel):
@@ -55,6 +63,13 @@ class TriageVerdict(BaseModel):
     novelty: Level
     confidence: Level
     reason: str = Field(description="One sentence, at most 30 words.")
+    # Optional so that older journals still load; `validate_batch` requires both.
+    impact: int | None = Field(
+        default=None, description="Required: impact on the AI community, from 0 to 5."
+    )
+    evidence: Evidence | None = Field(
+        default=None, description="Required: how well the text supports its claims."
+    )
 
     @field_validator("relevance", mode="before")
     @classmethod
@@ -116,9 +131,21 @@ def validate_batch(
             problems.append(f"{verdict.ref}: relevance scores must be between 0 and 5")
         if len(verdict.reason.split()) > MAX_REASON_WORDS:
             problems.append(f"{verdict.ref}: reason longer than {MAX_REASON_WORDS} words")
+        problems.extend(_rating_problems(verdict))
     if problems:
         raise LLMOutputInvalidError(model_id, "; ".join(problems))
     return batch
+
+
+def _rating_problems(verdict: TriageVerdict) -> list[str]:
+    problems: list[str] = []
+    if verdict.impact is None:
+        problems.append(f"{verdict.ref}: impact is missing")
+    elif not 0 <= verdict.impact <= MAX_IMPACT:
+        problems.append(f"{verdict.ref}: impact must be between 0 and {MAX_IMPACT}")
+    if verdict.evidence is None:
+        problems.append(f"{verdict.ref}: evidence is missing")
+    return problems
 
 
 class LLMUsage(BaseModel):
@@ -152,7 +179,9 @@ class ScoredItem(BaseModel):
     """None for a candidate that was not selected."""
     theme: ThemeId | None = None
     discovery: bool = False
-    """Picked through the discovery slots rather than the profile."""
+    """Picked through the discovery slots rather than the profile (older journals)."""
+    via: CandidateVia | None = None
+    """None in the journals written before the places were shared."""
 
 
 class ScoringReport(BaseModel):

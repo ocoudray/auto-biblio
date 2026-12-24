@@ -30,7 +30,7 @@ from auto_biblio.domain.triage import (
 from auto_biblio.embeddings import Embedder
 from auto_biblio.llm import StructuredLLM
 from auto_biblio.llm.chain import FallbackHook
-from auto_biblio.llm.prompts.triage_v1 import make_batches, to_inputs, triage_task
+from auto_biblio.llm.prompts.triage_v2 import make_batches, to_inputs, triage_task
 from auto_biblio.repo_config.loader import RepoConfig
 from auto_biblio.store.feedback import FeedbackStore
 from auto_biblio.store.items import ItemStore

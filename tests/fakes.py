@@ -65,6 +65,8 @@ def verdicts_for(task: LLMTask[TriageBatch]) -> TriageBatch:
                 "novelty": "high",
                 "confidence": "high",
                 "reason": f"About {title}.",
+                "impact": 5 if "breakthrough" in title else 2,
+                "evidence": "partial",
             }
         )
     return TriageBatch.model_validate({"verdicts": verdicts})
