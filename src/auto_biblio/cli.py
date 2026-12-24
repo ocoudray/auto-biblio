@@ -321,7 +321,8 @@ def create_app(  # noqa: C901, PLR0915 - one nested function per command keeps t
                 TriageStore(state),
                 ScoutStore.open(state),
                 embedder=embedder,
-                llm_factory=llm_factory(runner, llm_config, state),
+                # A hanging model must not cost its whole timeout at every batch.
+                llm_factory=llm_factory(runner, llm_config, state, give_up_after=GIVE_UP_AFTER),
                 context=ContextFetcher(
                     client, config.triage.context_max_words, settings.github_token
                 ),
@@ -560,7 +561,9 @@ def create_app(  # noqa: C901, PLR0915 - one nested function per command keeps t
                         cached=False,
                         give_up_after=GIVE_UP_AFTER,
                     ),
-                    weekly_llm=llm_factory(recorder, llm_config, out / "state"),
+                    weekly_llm=llm_factory(
+                        recorder, llm_config, out / "state", give_up_after=GIVE_UP_AFTER
+                    ),
                     recorder=recorder,
                     embedder=embedder,
                     context=ContextFetcher(

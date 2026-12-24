@@ -80,7 +80,7 @@ auto-biblio feedback ingest              # record the 👍/🔁/👎 issues and 
 auto-biblio scout                        # read every new item and rate its impact (LLM)
 auto-biblio triage                       # rank this week's items (LLM, within budget)
 auto-biblio triage --week 2026-W41       # re-run a week: cached answers cost nothing
-auto-biblio pick                         # choose the 0 to 3 items worth reading
+auto-biblio pick                         # choose the landmark ideas and the items worth reading
 auto-biblio analyze                      # notes, theme page and changelog in kb/
 auto-biblio digest --dry-run digest.html # render without mailing
 auto-biblio digest                       # mail the latest triaged week
@@ -88,12 +88,13 @@ auto-biblio site build --out site        # static site of the knowledge base (se
 auto-biblio wiki check                   # validate wiki/ (see Knowledge wiki)
 auto-biblio wiki link                    # link this week's notes to the wiki notions
 auto-biblio eval scoring                 # fixed vs learned scoring, on reliable labels
+auto-biblio eval replay --week 2026-W46 --config config --out ../replay  # try a configuration
 auto-biblio health                       # fail if no triage ran for alert_after_days
 ```
 
 | Exit code | Meaning |
 |---|---|
-| 1 | Invalid or missing configuration, or no triage for the requested week |
+| 1 | Invalid or missing configuration, no triage for the requested week, or unsafe output directory of a replay |
 | 3 | `health`: the weekly triage has not run for too long |
 | 4 | `digest`: the mail could not be sent |
 | 5 | `site build`: the site generator failed |

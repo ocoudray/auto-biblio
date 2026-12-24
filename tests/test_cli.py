@@ -305,6 +305,33 @@ def test_triage_uses_the_scouting(triage_dir: Path) -> None:
     assert "repérage" not in result.output
 
 
+def test_triage_gives_up_on_a_failing_model(triage_dir: Path) -> None:
+    # A hanging model must not use up the time of the weekly job on every batch.
+    path = triage_dir / "config" / "llm.yaml"
+    prices = "input_usd_per_mtok: 0, output_usd_per_mtok: 0"
+    slow = f'  slow: {{id: "test:slow", {prices}, batch_size: 1}}\n'
+    text = path.read_text().replace("models:\n", f"models:\n{slow}")
+    path.write_text(text.replace("triage: [m]", "triage: [slow, m]"))
+    items = ItemStore.open(triage_dir / "state")
+    for i in range(4):
+        items.upsert(make_item(item_id=f"arxiv:2410.1000{i}", title=f"Agent {i}", seen_at=NOW))
+    items.flush()
+    pipeline = PipelineRunner({"test:slow": {"triage"}})
+
+    def slow_runner(_settings: Settings) -> PipelineRunner:
+        return pipeline
+
+    failing = replace(services(), model_runner=slow_runner)
+    app = create_app(factory_of(), clock=lambda: NOW, services=failing, http_client=offline)
+    result = runner.invoke(app, ["triage", "--data-dir", str(triage_dir)])
+    assert result.exit_code == 0, result.output
+    run = TriageStore(triage_dir / "state").latest()
+    assert run is not None
+    batches = len(run.items)  # one item per call
+    assert batches > 2
+    assert pipeline.calls.count("triage") == batches + 2  # the slow model is tried twice only
+
+
 def test_scout_reports_a_failed_model(triage_dir: Path) -> None:
     def runner_down(_settings: Settings) -> PipelineRunner:
         return PipelineRunner({"test:m": {"scout"}})

@@ -230,7 +230,8 @@ commence après 14 min, pour que l'étape finisse d'elle-même avec un rapport. 
 jeton n'est donné qu'à cette étape.
 
 **`weekly.yml`** : installation de Claude Code avancée avant le triage, puis `scout` (20 min au
-plus, `continue-on-error`) et `triage` avec le jeton. Le job passe de 60 à 90 min.
+plus, `continue-on-error`) et `triage` avec le jeton. Le job passe de 60 à 120 min :
+Opus peut prendre jusqu'à 28 min au triage s'il ne répond pas, avant d'être abandonné.
 
 **Sécurité** : isolation actuelle inchangée (aucun outil, dossier vide, aucun autre secret). Un
 article qui réclamerait une bonne note doit tromper Haiku, puis Opus deux fois, et n'obtient au
