@@ -296,6 +296,15 @@ def test_scout_command(triage_dir: Path) -> None:
     assert not (triage_dir / "state" / "llm_cache").exists()
 
 
+def test_triage_uses_the_scouting(triage_dir: Path) -> None:
+    where = ["--data-dir", str(triage_dir)]
+    assert "repérage absent" in runner.invoke(app_with(), ["triage", *where]).output
+    runner.invoke(app_with(), ["scout", *where])
+    result = runner.invoke(app_with(), ["triage", *where])
+    assert result.exit_code == 0, result.output
+    assert "repérage" not in result.output
+
+
 def test_scout_reports_a_failed_model(triage_dir: Path) -> None:
     def runner_down(_settings: Settings) -> PipelineRunner:
         return PipelineRunner({"test:m": {"scout"}})

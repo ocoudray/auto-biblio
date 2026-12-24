@@ -14,6 +14,8 @@ from auto_biblio.domain.selection import is_excluded
 from auto_biblio.domain.triage import MAX_IMPACT
 
 ScoutKind = Literal["architecture", "method", "result", "claim", "tool", "resource", "other"]
+MIN_COVERAGE = 0.95
+"""Share of the new items under which the digest reports an incomplete scouting."""
 
 
 def _known_kind(value: object) -> object:

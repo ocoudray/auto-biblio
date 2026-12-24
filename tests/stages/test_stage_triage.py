@@ -1,9 +1,10 @@
-from collections.abc import Callable, Sequence
+import logging
+from collections.abc import Callable, Mapping, Sequence
 from datetime import timedelta
 from pathlib import Path
 
 import pytest
-from builders import NOW, make_features, make_item, make_run, make_signal
+from builders import NOW, make_features, make_item, make_run, make_signal, make_verdict
 from fakes import FakeRunner
 from pydantic import BaseModel
 
@@ -17,6 +18,7 @@ from auto_biblio.domain.errors import (
 from auto_biblio.domain.feedback import FeedbackEvent
 from auto_biblio.domain.ids import ItemId
 from auto_biblio.domain.models import Item, Signal
+from auto_biblio.domain.scout import ScoutRecord
 from auto_biblio.domain.triage import ScoredItem, TriageRun
 from auto_biblio.embeddings import Vector
 from auto_biblio.llm import LLMResult, LLMTask, StructuredLLM
@@ -32,6 +34,7 @@ from auto_biblio.stages.triage import TriageStage, iso_week
 from auto_biblio.store.feedback import FeedbackStore
 from auto_biblio.store.items import ItemStore
 from auto_biblio.store.llm_cache import LLMCacheStore
+from auto_biblio.store.scout import ScoutStore
 from auto_biblio.store.signals import SignalStore
 from auto_biblio.store.triage import TriageStore
 
@@ -129,6 +132,18 @@ def corpus() -> list[Item]:
     return items
 
 
+def record(item_id: str, impact: int) -> ScoutRecord:
+    return ScoutRecord(
+        item_id=ItemId(item_id),
+        impact=impact,
+        kind="method",
+        reason=None,
+        model_id="t:m",
+        prompt_version="scout_v1",
+        judged_at=NOW,
+    )
+
+
 def build(  # noqa: PLR0913 - test builder with optional knobs
     tmp_path: Path,
     *,
@@ -137,10 +152,15 @@ def build(  # noqa: PLR0913 - test builder with optional knobs
     triage: TriageConfig | None = None,
     items: list[Item] | None = None,
     extra_signals: Sequence[Signal] = (),
+    scouted: Mapping[str, int] | None = None,
 ) -> tuple[TriageStage, FakeRunner]:
+    """Build the stage; unless told otherwise, the scouting gave 2 to every item."""
     store = ItemStore.open(tmp_path)
     for item in items if items is not None else corpus():
         store.upsert(item)
+    scout = ScoutStore.open(tmp_path)
+    impacts = scouted if scouted is not None else {item.id: 2 for item in store.all()}
+    scout.add(record(item_id, impact) for item_id, impact in impacts.items())
     signals = SignalStore.open(tmp_path)
     signals.add(
         make_signal(
@@ -167,6 +187,7 @@ def build(  # noqa: PLR0913 - test builder with optional knobs
         signals,
         FeedbackStore.open(tmp_path),
         TriageStore(tmp_path),
+        scout,
         embedder=embedder or TopicEmbedder(),
         llm_factory=llm or default_llm,
         context=Context(),
@@ -309,6 +330,7 @@ def test_missing_llm_config_fails_fast(tmp_path: Path) -> None:
             SignalStore.open(tmp_path),
             FeedbackStore.open(tmp_path),
             TriageStore(tmp_path),
+            ScoutStore.open(tmp_path),
             embedder=TopicEmbedder(),
             llm_factory=lambda _l, _h: FailingLLM(RuntimeError()),
             context=Context(),
@@ -340,3 +362,60 @@ def test_fallbacks_are_journaled(tmp_path: Path) -> None:
 
     run = build(tmp_path, llm=factory)[0].run()
     assert "fallback triage: t:m (ProviderQuotaError)" in run.degradations
+
+
+def test_a_scouted_breakthrough_outside_the_themes_becomes_a_landmark(tmp_path: Path) -> None:
+    item = make_item(item_id="arxiv:2410.00099", title="A breakthrough in learning rules")
+    run = build(tmp_path, items=[*corpus(), item], scouted={str(item.id): 5})[0].run()
+    found = next(s for s in run.items if s.item_id == item.id)
+    assert (found.slot, found.via, found.theme) == ("landmark", "scout", None)
+
+
+def test_without_scouting_the_places_are_filled_and_the_digest_says_so(tmp_path: Path) -> None:
+    run = build(tmp_path, scouted={})[0].run()
+    assert any("repérage absent" in d for d in run.degradations)
+    assert "arxiv:2410.00001" in selected(run)
+    assert {s.via for s in run.items} == {"popular", "profile"}
+
+
+@pytest.mark.parametrize(
+    ("read", "expected"),
+    [(1, ("repérage : 25 % des nouveautés lues",)), (4, ())],
+)
+def test_a_partial_scouting_is_reported(
+    tmp_path: Path, read: int, expected: tuple[str, ...]
+) -> None:
+    items = [make_item(item_id=f"arxiv:2410.{i:05}", title=f"Agent {i}") for i in range(4)]
+    excluded = make_item(item_id="arxiv:2410.00009", title="Crypto agent")
+    old = make_item(item_id="arxiv:2409.00001", seen_at=NOW - timedelta(days=20))
+    scouted = {str(item.id): 2 for item in items[:read]}
+    run = build(tmp_path, items=[*items, excluded, old], scouted=scouted)[0].run()
+    assert run.degradations == expected
+
+
+def test_a_verdict_on_a_missing_item_is_ignored(tmp_path: Path) -> None:
+    scouted = {str(item.id): 2 for item in corpus()} | {"arxiv:2410.99999": 5}
+    run = build(tmp_path, scouted=scouted)[0].run()
+    assert "arxiv:2410.99999" not in {s.item_id for s in run.items}
+    assert run.degradations == ()
+
+
+def test_an_item_judged_another_week_gives_its_place_up(tmp_path: Path) -> None:
+    judged = ScoredItem(
+        item_id=ItemId("arxiv:2410.00001"),
+        features=make_features("arxiv:2410.00001"),
+        prescore=0.5,
+        verdict=make_verdict(),
+    )
+    TriageStore(tmp_path).write(make_run("2026-W40", (judged,), NOW - timedelta(days=7)))
+    run = build(tmp_path)[0].run()
+    assert "arxiv:2410.00001" not in {s.item_id for s in run.items}
+
+
+def test_an_older_discovery_section_is_reported_as_ignored(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    cfg = TriageConfig.model_validate({"min_family_population": 5, "discovery": {"slots": 2}})
+    with caplog.at_level(logging.WARNING):
+        build(tmp_path, triage=cfg)[0].run()
+    assert "discovery" in caplog.text

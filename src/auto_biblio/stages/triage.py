@@ -19,6 +19,7 @@ from auto_biblio.domain.ids import ItemId
 from auto_biblio.domain.learning import FixedScoring, ScoringModel, build_examples, fit_scoring
 from auto_biblio.domain.models import Clock, Item
 from auto_biblio.domain.scoring import ThemeAnchors, llm_relevance, prescore, theme_similarities
+from auto_biblio.domain.scout import MIN_COVERAGE, coverage
 from auto_biblio.domain.selection import allocate, final_selection, is_excluded
 from auto_biblio.domain.triage import (
     CandidateVia,
@@ -35,6 +36,7 @@ from auto_biblio.llm.prompts.triage_v2 import make_batches, to_inputs, triage_ta
 from auto_biblio.repo_config.loader import RepoConfig
 from auto_biblio.store.feedback import FeedbackStore
 from auto_biblio.store.items import ItemStore
+from auto_biblio.store.scout import ScoutStore
 from auto_biblio.store.signals import SignalStore
 from auto_biblio.store.triage import TriageStore
 
@@ -79,13 +81,14 @@ class _LLMOutcome:
 class TriageStage:
     """Runs the weekly triage and writes its journal."""
 
-    def __init__(  # noqa: PLR0913 - dependencies are injected explicitly
+    def __init__(  # noqa: PLR0913, PLR0917 - dependencies are injected explicitly
         self,
         config: RepoConfig,
         items: ItemStore,
         signals: SignalStore,
         feedback: FeedbackStore,
         store: TriageStore,
+        scout: ScoutStore,
         *,
         embedder: Embedder,
         llm_factory: LLMFactory,
@@ -100,6 +103,7 @@ class TriageStage:
             signals: Popularity signals.
             feedback: Feedback events.
             store: Weekly journals (read and written).
+            scout: Verdicts of the daily scouting.
             embedder: Local embedder.
             llm_factory: Builds the LLM of the run from its budget ledger and fallback hook.
             context: Snippets for items without summary.
@@ -114,6 +118,7 @@ class TriageStage:
         self._signals = signals
         self._feedback = feedback
         self._store = store
+        self._scout = scout
         self._embedder = embedder
         self._llm_factory = llm_factory
         self._context = context
@@ -133,7 +138,10 @@ class TriageStage:
         week = week or iso_week(now)
         past = [run for run in self._store.all() if run.week != week]
         degradations: list[str] = []
+        if self._cfg.discovery is not None:
+            logger.warning("triage.yaml: `discovery` is ignored, landmark ideas replaced it")
         pools = self._pools(now, past)
+        self._check_scouting(pools, now, degradations)
         features = self._features(pools, past, now, degradations)
         places = self._places(features, past)
         chosen = list(places)
@@ -170,6 +178,14 @@ class TriageStage:
             msg = f"unknown item {item_id}"
             raise KeyError(msg)
         return item
+
+    def _check_scouting(self, pools: _Pools, now: datetime, degradations: list[str]) -> None:
+        since = now - timedelta(days=self._cfg.window_days)
+        share = coverage(pools.pool, self._scout.all(), since)
+        if share == 0:
+            degradations.append("repérage absent : candidats choisis par popularité et par thèmes")
+        elif share < MIN_COVERAGE:
+            degradations.append(f"repérage : {int(share * 100)} % des nouveautés lues")
 
     def _pools(self, now: datetime, past: Sequence[TriageRun]) -> _Pools:
         reference_start = now - timedelta(days=self._cfg.reference_days)
@@ -236,7 +252,9 @@ class TriageStage:
         shown = frozenset(i for run in past for i in run.shown_ids())
         vectors = list(features.values())
         prescores = {f.item_id: prescore(f, self._cfg.weights) for f in vectors}
-        return allocate(vectors, prescores, {}, shown=shown, judged=frozenset(), cfg=self._cfg)
+        judged = frozenset(s.item_id for run in past for s in run.items if s.verdict is not None)
+        impacts = {i: record.impact for i, record in self._scout.all().items()}
+        return allocate(vectors, prescores, impacts, shown=shown, judged=judged, cfg=self._cfg)
 
     def _triage(
         self,

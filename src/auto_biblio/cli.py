@@ -307,6 +307,7 @@ def create_app(  # noqa: C901, PLR0915 - one nested function per command keeps t
                 SignalStore.open(state),
                 FeedbackStore.open(state),
                 TriageStore(state),
+                ScoutStore.open(state),
                 embedder=embedder,
                 llm_factory=llm_factory(runner, llm_config, state),
                 context=ContextFetcher(
