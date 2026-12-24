@@ -483,3 +483,74 @@ def test_wiki_link_without_wiki(data_dir: Path) -> None:
     result = runner.invoke(app_with(), ["wiki", "link", "--data-dir", str(data_dir)])
     assert result.exit_code == 0
     assert "no wiki/ directory" in result.output
+
+
+def replay_args(root: Path, out: Path, *extra: str) -> list[str]:
+    where = ["--data-dir", str(root), "--config", str(root / "config"), "--out", str(out)]
+    return ["eval", "replay", "--week", "2026-W41", *where, *extra]
+
+
+def files_of(root: Path) -> dict[Path, bytes]:
+    return {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+
+def test_replay_writes_a_report_and_nothing_else(triage_dir: Path, tmp_path: Path) -> None:
+    items = ItemStore.open(triage_dir / "state")
+    idea = "arxiv:2410.00009"
+    items.upsert(make_item(item_id=idea, title="A breakthrough", seen_at=NOW))
+    items.flush()
+    before = files_of(triage_dir)
+    outbox = Outbox()
+    out = tmp_path.parent / f"{tmp_path.name}-replay"
+    args = replay_args(triage_dir, out, "--expect", idea, "--expect", "arxiv:2410.99999")
+    result = runner.invoke(app_with(outbox), args)
+    assert result.exit_code == 0, result.output
+    report = (out / "report.md").read_text()
+    assert "5 nouveautés lues sur 5 (100 %)" in report
+    assert f"- {idea} : candidat (scout)" in report
+    assert "- arxiv:2410.99999 : absent" in report
+    assert "| scout | test:m | 1 |" in report
+    assert "| triage | test:m | 1 |" in report
+    assert "| pick | test:m | 1 |" in report
+    assert "Ce qui change" in report
+    assert files_of(triage_dir) == before
+    assert outbox.sent == []
+
+
+def test_a_second_replay_reuses_the_scouting(triage_dir: Path, tmp_path: Path) -> None:
+    out = tmp_path.parent / f"{tmp_path.name}-replay"
+    runner.invoke(app_with(), replay_args(triage_dir, out))
+    result = runner.invoke(app_with(), replay_args(triage_dir, out))
+    assert result.exit_code == 0, result.output
+    report = (out / "report.md").read_text()
+    assert "4 nouveautés lues sur 4 (100 %)" in report
+    assert "| scout | test:m |" not in report
+
+
+def test_replay_goes_on_without_the_committee(triage_dir: Path, tmp_path: Path) -> None:
+    def runner_down(_settings: Settings) -> PipelineRunner:
+        return PipelineRunner({"test:m": {"pick", "scout"}})
+
+    down = replace(services(), model_runner=runner_down)
+    app = create_app(factory_of(), clock=lambda: NOW, services=down, http_client=offline)
+    out = tmp_path.parent / f"{tmp_path.name}-replay"
+    result = runner.invoke(app, replay_args(triage_dir, out))
+    assert result.exit_code == 0, result.output
+    report = (out / "report.md").read_text()
+    assert "Le comité n'a pas répondu." in report
+    assert "0 nouveautés lues sur 4 (0 %)" in report
+    assert "every model of the 'pick' chain failed" in report
+
+
+def test_replay_refuses_to_write_into_the_state(triage_dir: Path) -> None:
+    result = runner.invoke(app_with(), replay_args(triage_dir, triage_dir / "state" / "replay"))
+    assert result.exit_code == 1
+    assert "state" in result.stderr
+    assert not (triage_dir / "state" / "replay").exists()
+
+
+def test_replay_refuses_an_impossible_week(triage_dir: Path, tmp_path: Path) -> None:
+    args = replay_args(triage_dir, tmp_path.parent / f"{tmp_path.name}-replay")
+    result = runner.invoke(app_with(), [a.replace("W41", "W60") for a in args])
+    assert result.exit_code == 2
+    assert "2026-W60" in result.stderr
