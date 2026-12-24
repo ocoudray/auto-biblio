@@ -180,3 +180,14 @@ def test_markdown_digest_escapes_titles() -> None:
     assert "[Foo) (bar &lt;img src=x>](https://arxiv.org/abs/2410.12345)" in page
     assert "<img" not in page
     assert "<b>" not in page
+
+
+def test_a_claim_without_support_is_marked_to_confirm() -> None:
+    bold = markdown_view().model_copy(
+        update={"sections": (ThemeSection(label="Agents", items=(item("Bold", to_confirm=True),)),)}
+    )
+    html, text = render_digest(bold)
+    for body in (html, text, render_digest_markdown(bold)):
+        assert body.count("à confirmer") == 1
+    for body in (*render_digest(view()), render_digest_markdown(view())):
+        assert "à confirmer" not in body

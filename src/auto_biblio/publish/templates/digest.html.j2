@@ -3,6 +3,7 @@
   <a href="{{ item.url }}" style="font-size:15px;font-weight:600;color:#1a56db;text-decoration:none;">{{ item.title }}</a>
   {%- if item.revenant %} <span style="font-size:11px;background:#fef3c7;color:#92400e;padding:1px 6px;border-radius:8px;">revient au goût du jour</span>{% endif %}
   {%- if item.unverified %} <span style="font-size:11px;background:#f3f4f6;color:#4b5563;padding:1px 6px;border-radius:8px;">non vérifié</span>{% endif %}
+  {%- if item.to_confirm %} <span style="font-size:11px;background:#fef3c7;color:#92400e;padding:1px 6px;border-radius:8px;">à confirmer</span>{% endif %}
   <div style="font-size:12px;color:#6b7280;margin-top:2px;">{{ item.sources }}{% if item.item_type %} · {{ item.item_type }}{% endif %}</div>
   {%- if item.reason %}<div style="font-size:14px;color:#111827;margin-top:4px;">{{ item.reason }}</div>{% endif %}
   {%- if item.caveat %}<div style="font-size:14px;color:#92400e;margin-top:4px;">Réserve : {{ item.caveat }}</div>{% endif %}

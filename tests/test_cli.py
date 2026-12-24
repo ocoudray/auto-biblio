@@ -263,7 +263,7 @@ def test_pick_then_digest_only_shows_the_picks(triage_dir: Path, tmp_path: Path)
     target = tmp_path / "digest.html"
     runner.invoke(app_with(), ["digest", *where, "--dry-run", str(target)])
     html = target.read_text()
-    assert "À lire cette semaine" in html
+    assert "Pour tes thèmes" in html
     assert html.count("Réserve : ") == 1
 
 
