@@ -6,11 +6,11 @@ from auto_biblio.domain.features import FeatureVector, SourceFamily, ThemeId
 from auto_biblio.domain.ids import ItemId
 from auto_biblio.domain.models import Item, Sighting
 from auto_biblio.domain.selection import (
+    allocate,
     display_theme,
     final_selection,
     is_excluded,
     is_revenant,
-    pick_discoveries,
     preselect,
 )
 from auto_biblio.domain.triage import ScoredItem, TriageVerdict
@@ -104,15 +104,15 @@ def prescores(features: list[FeatureVector]) -> dict[ItemId, float]:
 
 def test_relevance_gate() -> None:
     features = [fv("a:1", relevance=0.9), fv("a:2", relevance=0.5)]
-    assert preselect(features, prescores(features), frozenset(), CFG) == ("a:1",)
+    assert preselect(features, prescores(features), frozenset(), CFG, 50) == ("a:1",)
 
 
 def test_family_floor_reserves_slots() -> None:
     papers = [fv(f"p:{i:03}", relevance=0.95) for i in range(200)]
     repos = [fv(f"r:{i}", family="repo", relevance=0.76) for i in range(3)]
     features = papers + repos
-    chosen = preselect(features, prescores(features), frozenset(), CFG)
-    assert len(chosen) == CFG.candidates
+    chosen = preselect(features, prescores(features), frozenset(), CFG, 50)
+    assert len(chosen) == 50
     assert {"r:0", "r:1", "r:2"} <= set(chosen)
     assert chosen[0] == "p:000"
 
@@ -120,26 +120,102 @@ def test_family_floor_reserves_slots() -> None:
 def test_already_shown_skipped_unless_revenant() -> None:
     features = [fv("a:1"), fv("a:2", revenant=True)]
     shown = frozenset({ItemId("a:1"), ItemId("a:2")})
-    assert preselect(features, prescores(features), shown, CFG) == ("a:2",)
+    assert preselect(features, prescores(features), shown, CFG, 50) == ("a:2",)
 
 
-def test_discoveries_one_per_family() -> None:
+SMALL = TriageConfig(candidates=6, scout_slots=2, popular_slots=2, family_floor=0)
+
+
+def places(
+    features: list[FeatureVector],
+    impacts: dict[str, int] | None = None,
+    *,
+    shown: tuple[str, ...] = (),
+    judged: tuple[str, ...] = (),
+    cfg: TriageConfig = SMALL,
+) -> dict[str, str]:
+    found = allocate(
+        features,
+        prescores(features),
+        {ItemId(i): n for i, n in (impacts or {}).items()},
+        shown=frozenset(map(ItemId, shown)),
+        judged=frozenset(map(ItemId, judged)),
+        cfg=cfg,
+    )
+    return {str(item_id): via for item_id, via in found.items()}
+
+
+def test_scout_places_go_to_the_best_impacts() -> None:
+    features = [fv(f"a:{i}", relevance=0.0) for i in range(4)]
+    found = places(features, {"a:0": 2, "a:1": 3, "a:2": 4, "a:3": 5})
+    assert found == {"a:3": "scout", "a:2": "scout"}
+    assert list(found) == ["a:3", "a:2"]
+
+
+def test_equal_impacts_are_ranked_by_popularity_then_prescore() -> None:
     features = [
-        fv("d:1", family="discussion", relevance=0.2, popularity=0.99),
-        fv("d:2", family="discussion", relevance=0.2, popularity=0.98),
-        fv("r:1", family="repo", relevance=0.3, popularity=0.97),
-        fv("p:1", relevance=0.2, popularity=0.96),
+        fv("a:1", popularity=0.4, relevance=0.2),
+        fv("a:2", popularity=0.4, relevance=0.3),
+        fv("a:3", popularity=0.45, relevance=0.1),
     ]
-    assert pick_discoveries(features, frozenset(), CFG) == ("d:1", "r:1")
+    assert list(places(features, {"a:1": 3, "a:2": 3, "a:3": 3})) == ["a:3", "a:2"]
 
 
-def test_discoveries_require_popularity_and_novelty() -> None:
+def test_an_impact_under_three_never_uses_a_scout_place() -> None:
+    assert places([fv("a:1")], {"a:1": 2}) == {"a:1": "profile"}
+
+
+def test_popular_places_rotate_over_the_families() -> None:
+    features = [fv(f"d:{i}", family="discussion", relevance=0.0, popularity=0.99) for i in range(3)]
+    features.append(fv("p:1", relevance=0.0, popularity=0.97))
+    assert places(features) == {"p:1": "popular", "d:0": "popular"}
+
+
+def test_popular_places_go_on_with_the_families_left() -> None:
     features = [
-        fv("d:1", family="discussion", relevance=0.2, popularity=0.5),
-        fv("d:2", family="discussion", relevance=0.9, popularity=0.99),
-        fv("d:3", family="discussion", relevance=0.1, popularity=0.99),
+        fv(f"d:{i}", family="discussion", relevance=0.0, popularity=0.9 + i / 100) for i in range(3)
     ]
-    assert pick_discoveries(features, frozenset({ItemId("d:3")}), CFG) == ()
+    assert list(places(features)) == ["d:2", "d:1"]
+
+
+def test_popular_places_skip_items_judged_off_topic() -> None:
+    features = [
+        fv("d:1", relevance=0.0, popularity=0.99),
+        fv("d:2", relevance=0.0, popularity=0.98),
+        fv("d:3", relevance=0.0, popularity=0.97),
+        fv("d:4", relevance=0.0, popularity=SMALL.neutral_popularity),
+        fv("d:5", relevance=0.0, popularity=0.2),
+    ]
+    cfg = SMALL.model_copy(update={"popular_slots": 4})
+    assert places(features, {"d:1": 0, "d:2": 1}, cfg=cfg) == {"d:2": "popular", "d:3": "popular"}
+
+
+def test_free_places_go_to_the_profile() -> None:
+    features = [fv(f"a:{i}", relevance=0.8 + i / 100) for i in range(10)]
+    found = places(features)
+    assert list(found) == ["a:9", "a:8", "a:7", "a:6", "a:5", "a:4"]
+    assert set(found.values()) == {"profile"}
+
+
+def test_the_family_floor_never_exceeds_the_places_left() -> None:
+    features = [fv(f"a:{i}", popularity=0.9) for i in range(10)]
+    cfg = SMALL.model_copy(update={"popular_slots": 4, "family_floor": 5})
+    assert len(places(features, {"a:0": 5, "a:1": 5}, cfg=cfg)) == cfg.candidates
+
+
+def test_judged_items_only_come_back_through_popularity() -> None:
+    features = [fv("a:1"), fv("a:2", popularity=0.99)]
+    assert places(features, {"a:1": 5, "a:2": 5}, judged=("a:1", "a:2")) == {"a:2": "popular"}
+
+
+def test_shown_items_need_to_be_revenants() -> None:
+    features = [
+        fv("a:1", popularity=0.99),
+        fv("a:2", revenant=True),
+        fv("a:3", popularity=0.99, revenant=True),
+    ]
+    found = places(features, {"a:1": 5, "a:2": 5}, shown=("a:1", "a:2", "a:3"))
+    assert found == {"a:2": "scout", "a:3": "popular"}
 
 
 def verdict(scores: dict[ThemeId, int]) -> TriageVerdict:
@@ -150,8 +226,6 @@ def scored(
     item_id: str,
     final: float,
     scores: dict[ThemeId, int] | None = None,
-    *,
-    discovery: bool = False,
 ) -> ScoredItem:
     return ScoredItem(
         item_id=ItemId(item_id),
@@ -159,7 +233,6 @@ def scored(
         prescore=0.5,
         verdict=verdict(scores) if scores is not None else None,
         final_score=final,
-        discovery=discovery,
     )
 
 
@@ -173,12 +246,6 @@ def test_llm_gate_drops_offtopic() -> None:
     )
     assert selected_ids(result) == ["a:2"]
     assert len(result) == 2
-
-
-def test_discovery_bypasses_llm_gate() -> None:
-    result = final_selection([scored("d:1", 0.1, {T1: 0}, discovery=True)], WEIGHTS, CFG)
-    assert result[0].slot == "discovery"
-    assert result[0].theme == T1
 
 
 def test_per_theme_quota() -> None:

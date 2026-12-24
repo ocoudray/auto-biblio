@@ -19,8 +19,9 @@ from auto_biblio.domain.ids import ItemId
 from auto_biblio.domain.learning import FixedScoring, ScoringModel, build_examples, fit_scoring
 from auto_biblio.domain.models import Clock, Item
 from auto_biblio.domain.scoring import ThemeAnchors, llm_relevance, prescore, theme_similarities
-from auto_biblio.domain.selection import final_selection, is_excluded, pick_discoveries, preselect
+from auto_biblio.domain.selection import allocate, final_selection, is_excluded
 from auto_biblio.domain.triage import (
+    CandidateVia,
     LLMUsage,
     ScoredItem,
     ScoringReport,
@@ -134,8 +135,8 @@ class TriageStage:
         degradations: list[str] = []
         pools = self._pools(now, past)
         features = self._features(pools, past, now, degradations)
-        candidates, discoveries = self._preselect(features, past)
-        chosen = [*candidates, *discoveries]
+        places = self._places(features, past)
+        chosen = list(places)
         snippets = self._context.fetch_many(
             [item for item in map(self._item, chosen) if not item.summary]
         )
@@ -144,7 +145,7 @@ class TriageStage:
         texts = {i.id: i.summary or snippets.get(i.id) for i in items}
         outcome = self._triage(items, texts, features, week, degradations)
         model, report = self._scoring(past, now)
-        scored = self._score(chosen, set(discoveries), features, outcome, model)
+        scored = self._score(places, features, outcome, model)
         run = TriageRun(
             week=week,
             run_id=f"{now:%Y%m%dT%H%M%SZ}-triage",
@@ -224,15 +225,13 @@ class TriageStage:
             i.id: theme_similarities(v, anchors) for i, v in zip(items, item_vectors, strict=True)
         }
 
-    def _preselect(
+    def _places(
         self, features: dict[ItemId, FeatureVector], past: Sequence[TriageRun]
-    ) -> tuple[tuple[ItemId, ...], tuple[ItemId, ...]]:
+    ) -> dict[ItemId, CandidateVia]:
         shown = frozenset(i for run in past for i in run.shown_ids())
         vectors = list(features.values())
         prescores = {f.item_id: prescore(f, self._cfg.weights) for f in vectors}
-        candidates = preselect(vectors, prescores, shown, self._cfg)
-        rest = [f for f in vectors if f.item_id not in set(candidates)]
-        return candidates, pick_discoveries(rest, shown, self._cfg)
+        return allocate(vectors, prescores, {}, shown=shown, judged=frozenset(), cfg=self._cfg)
 
     def _triage(
         self,
@@ -278,14 +277,13 @@ class TriageStage:
 
     def _score(
         self,
-        chosen: Sequence[ItemId],
-        discoveries: set[ItemId],
+        places: dict[ItemId, CandidateVia],
         features: dict[ItemId, FeatureVector],
         outcome: _LLMOutcome,
         model: ScoringModel,
     ) -> list[ScoredItem]:
         scored: list[ScoredItem] = []
-        for item_id in chosen:
+        for item_id, via in places.items():
             f = features[item_id]
             verdict = outcome.verdicts.get(item_id)
             llm_rel = llm_relevance(verdict, self._view.weights) if verdict else None
@@ -297,7 +295,7 @@ class TriageStage:
                     verdict=verdict,
                     llm_rel=llm_rel,
                     final_score=model.score(f.model_inputs(llm_rel)),
-                    discovery=item_id in discoveries,
+                    via=via,
                 )
             )
         return scored

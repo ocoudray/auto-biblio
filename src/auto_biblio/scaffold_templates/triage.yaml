@@ -15,12 +15,15 @@ weights:                       # fixed prescore
   watched: 0.15
 
 relevance_gate: 0.75           # minimum relevance (percentile) to become a candidate
-candidates: 50                 # candidates sent to the LLM
-family_floor: 5                # slots reserved per source family among the candidates
+candidates: 80                 # candidates sent to the jury, places given in this order:
+scout_slots: 45                #   best impacts given by the daily scouting (3 or more)
+popular_slots: 15              #   most popular items, whatever their theme
+                               #   then the closest to the profile, for all the places left
+family_floor: 5                # places reserved per source family among the latter
 
-discovery:                     # very popular items outside the profile
-  slots: 2
-  min_popularity: 0.95
+landmark_max: 8                # maximum landmark ideas in the digest, outside the theme quotas
+landmark_impact: 4             # impact (0-5) an item of the themes needs to be one
+landmark_impact_off_theme: 5   # impact an item outside the themes needs to be one
 
 llm_weight: 0.6                # share of the LLM relevance in the fixed final score
 llm_gate: 1                    # items whose best LLM relevance (0-5) is at most this are dropped

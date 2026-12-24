@@ -204,10 +204,12 @@ def test_title_only_item_gets_snippet_context(tmp_path: Path) -> None:
     assert hn.verdict is not None
 
 
-def test_discoveries_present(tmp_path: Path) -> None:
+def test_popular_items_outside_the_themes_reach_the_jury(tmp_path: Path) -> None:
     run = build(tmp_path)[0].run()
-    discoveries = [s for s in run.items if s.slot == "discovery"]
-    assert [s.item_id for s in discoveries] == ["gh:o/repo19"]
+    top = next(s for s in run.items if s.item_id == "gh:o/repo19")
+    assert top.via == "popular"
+    assert top.verdict is not None
+    assert top.slot is None  # popularity alone no longer earns a place in the digest
 
 
 def test_selection_grouped_and_capped(tmp_path: Path) -> None:

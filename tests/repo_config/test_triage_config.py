@@ -17,10 +17,14 @@ def test_triage_defaults_match_spec() -> None:
     assert cfg.weights.multi_source == 0.10
     assert cfg.weights.watched == 0.15
     assert cfg.relevance_gate == 0.75
-    assert cfg.candidates == 50
+    assert cfg.candidates == 80
+    assert cfg.scout_slots == 45
+    assert cfg.popular_slots == 15
+    assert cfg.landmark_max == 8
+    assert cfg.landmark_impact == 4
+    assert cfg.landmark_impact_off_theme == 5
     assert cfg.family_floor == 5
-    assert cfg.discovery.slots == 2
-    assert cfg.discovery.min_popularity == 0.95
+    assert cfg.discovery is None
     assert cfg.llm_weight == 0.6
     assert cfg.llm_gate == 1
     assert cfg.selected == 18
@@ -47,6 +51,7 @@ def test_triage_defaults_match_spec() -> None:
         {"llm_gate": 6},
         {"learning": {"cv_folds": 1}},
         {"neutral_popularity": -0.1},
+        {"landmark_impact": 6},
     ],
 )
 def test_triage_bounds(raw: dict[str, object]) -> None:
@@ -65,6 +70,16 @@ def test_triage_bounds(raw: dict[str, object]) -> None:
 def test_triage_cross_validators(raw: dict[str, object]) -> None:
     with pytest.raises(ValidationError):
         TriageConfig.model_validate(raw)
+
+
+def test_places_must_fit_in_the_candidates() -> None:
+    with pytest.raises(ValidationError, match="scout_slots \\+ popular_slots"):
+        TriageConfig(candidates=50, scout_slots=45, popular_slots=15)
+
+
+def test_an_older_discovery_section_is_still_accepted() -> None:
+    cfg = TriageConfig.model_validate({"discovery": {"slots": 2, "min_popularity": 0.95}})
+    assert cfg.discovery is not None
 
 
 def test_unknown_key_rejected() -> None:

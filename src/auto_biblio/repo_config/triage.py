@@ -21,7 +21,7 @@ class ScoringWeights(_Frozen):
 
 
 class DiscoveryConfig(_Frozen):
-    """Slots reserved for very popular items outside the profile."""
+    """Former slots for popular items outside the profile: accepted, but ignored."""
 
     slots: int = Field(default=2, ge=0)
     min_popularity: float = Field(default=0.95, ge=0.0, le=1.0)
@@ -76,9 +76,19 @@ class TriageConfig(_Frozen):
     neutral_popularity: float = Field(default=0.5, ge=0.0, le=1.0)
     weights: ScoringWeights = ScoringWeights()
     relevance_gate: float = Field(default=0.75, ge=0.0, le=1.0)
-    candidates: int = Field(default=50, ge=1)
+    candidates: int = Field(default=80, ge=1)
+    scout_slots: int = Field(default=45, ge=0)
+    """Candidate places kept for the best ratings of the daily scouting."""
+    popular_slots: int = Field(default=15, ge=0)
+    """Candidate places kept for the most popular items, whatever their theme."""
     family_floor: int = Field(default=5, ge=0)
-    discovery: DiscoveryConfig = DiscoveryConfig()
+    discovery: DiscoveryConfig | None = None
+    """Ignored: landmark ideas replaced the discoveries."""
+    landmark_max: int = Field(default=8, ge=0)
+    landmark_impact: int = Field(default=4, ge=0, le=5)
+    """Impact an item of the themes needs to be a landmark idea."""
+    landmark_impact_off_theme: int = Field(default=5, ge=0, le=5)
+    """Impact an item outside the themes needs to be a landmark idea."""
     llm_weight: float = Field(default=0.6, ge=0.0, le=1.0)
     llm_gate: int = Field(default=1, ge=0, le=5)
     selected: int = Field(default=18, ge=1)
@@ -95,5 +105,8 @@ class TriageConfig(_Frozen):
             raise ValueError(msg)
         if self.candidates < self.family_floor * FAMILY_COUNT:
             msg = f"candidates must be at least family_floor x {FAMILY_COUNT}"
+            raise ValueError(msg)
+        if self.scout_slots + self.popular_slots > self.candidates:
+            msg = "scout_slots + popular_slots must fit in candidates"
             raise ValueError(msg)
         return self
