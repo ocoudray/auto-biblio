@@ -257,7 +257,7 @@ def test_pick_then_digest_only_shows_the_picks(triage_dir: Path, tmp_path: Path)
     runner.invoke(app_with(), ["triage", *where])
     result = runner.invoke(app_with(), ["pick", *where])
     assert result.exit_code == 0, result.output
-    assert "2026-W41: 1 picks by test:m" in result.output
+    assert "2026-W41: 0 landmark ideas, 1 picks by test:m" in result.output
     result = runner.invoke(app_with(), ["analyze", *where])
     assert result.exit_code == 0, result.output
     target = tmp_path / "digest.html"

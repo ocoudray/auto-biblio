@@ -11,6 +11,8 @@ class AnalysisConfig(BaseModel):
 
     max_picks: int = Field(default=3, ge=1)
     """Most items the reading committee may put in the digest."""
+    max_landmarks: int = Field(default=3, ge=0)
+    """Most landmark ideas the reading committee may put in the digest."""
     deep_count: int = Field(default=4, ge=0)
     """Items analysed from their full text in a week without picks."""
     max_input_tokens: int = Field(default=30_000, ge=1_000)

@@ -1,5 +1,6 @@
-"""Weekly picks: the very few items worth reading, chosen among the week's selection."""
+"""Weekly picks: the landmark ideas and the few items worth reading of the week's selection."""
 
+from collections import Counter
 from collections.abc import Collection, Mapping, Sequence
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
@@ -19,28 +20,37 @@ class Pick(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     ref: str
-    reason: str = Field(description="Why read it this week: one or two sentences.")
+    reason: str = Field(description="Why it is worth it: one or two sentences.")
     caveat: str = Field(description="The main doubt or limit: one sentence.")
 
 
 class PickAnswer(BaseModel):
-    """The model's answer: from no pick to the maximum allowed, best first."""
+    """The model's answer: two disjoint lists, possibly empty, best first."""
 
     model_config = ConfigDict(frozen=True)
 
+    landmarks: tuple[Pick, ...]
     picks: tuple[Pick, ...]
     passed_over: str = Field(description="Why the other items were left out: one sentence.")
 
 
-def validate_picks(
-    answer: PickAnswer, refs: Collection[str], max_picks: int, model_id: str
+def validate_picks(  # noqa: PLR0913 - every argument is a distinct rule of the answer
+    answer: PickAnswer,
+    refs: Collection[str],
+    landmark_refs: Collection[str],
+    *,
+    max_picks: int,
+    max_landmarks: int,
+    model_id: str,
 ) -> PickAnswer:
     """Check an answer against the candidates it chooses from.
 
     Args:
         answer: The parsed answer.
         refs: The refs of the candidates.
+        landmark_refs: The refs of the candidates that may be landmark ideas.
         max_picks: Maximum number of picks.
+        max_landmarks: Maximum number of landmark ideas.
         model_id: The model that answered, for the error message.
 
     Returns:
@@ -49,14 +59,22 @@ def validate_picks(
     Raises:
         LLMOutputInvalidError: With a message the model can act on when retried.
     """
-    chosen = [pick.ref for pick in answer.picks]
+    landmarks = [entry.ref for entry in answer.landmarks]
+    picks = [entry.ref for entry in answer.picks]
     problems: list[str] = []
-    if len(chosen) > max_picks:
-        problems.append(f"at most {max_picks} picks, got {len(chosen)}")
-    if len(set(chosen)) < len(chosen):
-        problems.append("the same ref is picked twice")
-    if unknown := sorted(set(chosen) - set(refs)):
+    for name, chosen, most in (
+        ("landmarks", landmarks, max_landmarks),
+        ("picks", picks, max_picks),
+    ):
+        if len(chosen) > most:
+            problems.append(f"at most {most} {name}, got {len(chosen)}")
+        repeated = sorted(ref for ref, times in Counter(chosen).items() if times > 1)
+        problems.extend(f"{ref} is picked twice" for ref in repeated)
+    problems.extend(f"{ref} is in both lists" for ref in sorted({*landmarks} & {*picks}))
+    if unknown := sorted({*landmarks, *picks} - {*refs}):
         problems.append(f"unknown refs {unknown}")
+    not_landmarks = sorted(({*landmarks} & {*refs}) - {*landmark_refs})
+    problems.extend(f"{ref} is not a landmark" for ref in not_landmarks)
     if problems:
         raise LLMOutputInvalidError(model_id, "; ".join(problems))
     return answer
@@ -80,18 +98,19 @@ class PickRun(BaseModel):
     week: str
     run_id: str
     generated_at: AwareDatetime
+    landmarks: tuple[PickedItem, ...] = ()
     picks: tuple[PickedItem, ...]
     passed_over: str
     usage: LLMUsage
     degradations: tuple[str, ...] = ()
 
     def item_ids(self) -> tuple[ItemId, ...]:
-        """Return the picked items, best first.
+        """Return the chosen items: the landmark ideas, then the picks, best first.
 
         Returns:
             Their ids.
         """
-        return tuple(pick.item_id for pick in self.picks)
+        return tuple(pick.item_id for pick in (*self.landmarks, *self.picks))
 
 
 class PastReaction(BaseModel):

@@ -343,7 +343,10 @@ def create_app(  # noqa: C901, PLR0915 - one nested function per command keeps t
             raise _fail(str(exc), EXIT_CONFIG_ERROR) from exc
         except (ChainExhaustedError, BudgetExhaustedError) as exc:
             raise _fail(str(exc), EXIT_PICK_FAILED) from exc
-        typer.echo(f"{run.week}: {len(run.picks)} picks by {run.usage.model_id}")
+        typer.echo(
+            f"{run.week}: {len(run.landmarks)} landmark ideas, {len(run.picks)} picks "
+            f"by {run.usage.model_id}"
+        )
         for degradation in run.degradations:
             typer.echo(f"degraded: {degradation}")
 
