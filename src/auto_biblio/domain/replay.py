@@ -36,7 +36,7 @@ class Replay(BaseModel):
     expected: tuple[ItemId, ...]
     """Items whose fate the report spells out."""
     usage: tuple[LLMUsage, ...]
-    """What the calls of this replay consumed; answers reused from a previous one are not in."""
+    """What the calls of this replay consumed; ratings reused from a previous one are not in."""
     seconds: dict[str, float]
     """Duration of each step."""
     notes: tuple[str, ...] = ()
@@ -198,7 +198,7 @@ def _consumption(replay: Replay) -> list[str]:
     return [
         "## Consommation et durées",
         "",
-        "Appels de cette exécution seulement : les réponses déjà obtenues sont réutilisées.",
+        "Appels de cette répétition ; les notes de repérage déjà connues sont réutilisées.",
         "",
         *_table(("Rôle", "Modèle", "Appels", "Tokens lus", "Tokens écrits"), rows),
         "",

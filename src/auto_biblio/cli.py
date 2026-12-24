@@ -532,7 +532,10 @@ def create_app(  # noqa: C901, PLR0915 - one nested function per command keeps t
             str, typer.Option("--week", help="ISO week, e.g. 2026-W41.", callback=_parse_week)
         ],
         config_dir: Annotated[
-            Path, typer.Option("--config", help="Configuration files to try.", file_okay=False)
+            Path,
+            typer.Option(
+                "--config", help="Configuration files to try.", exists=True, file_okay=False
+            ),
         ],
         out: Annotated[
             Path, typer.Option("--out", help="Directory of the replay; reused if it is one.")
@@ -561,8 +564,13 @@ def create_app(  # noqa: C901, PLR0915 - one nested function per command keeps t
                         cached=False,
                         give_up_after=GIVE_UP_AFTER,
                     ),
+                    # Not cached: a cached answer may come from the jury of the previous replay.
                     weekly_llm=llm_factory(
-                        recorder, llm_config, out / "state", give_up_after=GIVE_UP_AFTER
+                        recorder,
+                        llm_config,
+                        out / "state",
+                        cached=False,
+                        give_up_after=GIVE_UP_AFTER,
                     ),
                     recorder=recorder,
                     embedder=embedder,

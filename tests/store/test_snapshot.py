@@ -115,3 +115,16 @@ def test_an_unsafe_output_is_refused(tmp_path: Path) -> None:
         with pytest.raises(ReplayOutputError):
             prepare_replay_dir(out, root / "state", root / "config")
     assert fingerprint(root) == before
+
+
+def test_a_new_replay_drops_the_previous_configuration(tmp_path: Path) -> None:
+    config, out = tmp_path / "config", tmp_path / "out"
+    config.mkdir()
+    for name in ("llm.yaml", "triage.yaml"):
+        (config / name).write_text(f"{name}: 1\n")
+    prepare_replay_dir(out, tmp_path / "state", config)
+    (config / "triage.yaml").unlink()
+    prepare_replay_dir(out, tmp_path / "state", config)
+    assert [p.name for p in (out / "config").iterdir()] == ["llm.yaml"]
+    prepare_replay_dir(out, tmp_path / "state", out / "config")  # its own copy still works
+    assert (out / "config" / "llm.yaml").read_text() == "llm.yaml: 1\n"

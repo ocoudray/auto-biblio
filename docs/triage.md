@@ -179,4 +179,5 @@ text of an item is the one stored today. It sends no mail and never writes in th
 `report.md` gives the share of items read, the ratings, the tokens and durations, the 80
 candidates, the choices of the committee, and what became of each `--expect` item. A replay reads a
 whole week with the scouting model, about 1.4 million tokens. Running it again with the same
-`--out` reuses these ratings, so that trying another jury setting is cheap.
+`--out` reuses these ratings but asks the jury and the committee again, so that trying another
+jury setting is cheap.

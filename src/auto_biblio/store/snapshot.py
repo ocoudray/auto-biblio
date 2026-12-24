@@ -33,10 +33,15 @@ def prepare_replay_dir(out: Path, state: Path, config: Path) -> None:
         raise ReplayOutputError(str(out), "it is inside the state/ directory")
     if out.exists() and not (out / MARKER).exists() and any(out.iterdir()):
         raise ReplayOutputError(str(out), "it is not empty and was not made by a replay")
+    # Read first: `config` may be the copy made by a previous replay.
+    files = {path.name: path.read_text(encoding="utf-8") for path in config.glob("*.yaml")}
     (out / "config").mkdir(parents=True, exist_ok=True)
     (out / MARKER).write_text("Made by `auto-biblio eval replay`; may be deleted.\n")
-    for path in sorted(config.glob("*.yaml")):
-        atomic_write_text(out / "config" / path.name, path.read_text(encoding="utf-8"))
+    for old in (out / "config").glob("*.yaml"):
+        if old.name not in files:
+            old.unlink()
+    for name, text in files.items():
+        atomic_write_text(out / "config" / name, text)
 
 
 def snapshot_state(source: Path, target: Path, as_of: datetime) -> None:

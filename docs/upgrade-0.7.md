@@ -63,6 +63,10 @@ models can run on a [Claude subscription](triage.md#claude-subscription).
 A daily [scouting](triage.md#scouting) step now has Claude Haiku read every new item. Pin the
 new version first: an older one rejects the new keys of `config/llm.yaml`.
 
+**Change `config/triage.yaml` in the same commit as the pin.** With `candidates: 50`, the value of
+every earlier version, the new version refuses the file, and the daily collection stops too. The
+new values are in the second list below. Run `auto-biblio validate-config` before pushing.
+
 1. **`config/llm.yaml`.** Add the `haiku` model, the `scout` chain and `scout_budget`, and set
    `max_output_tokens: 8192` on the two Flash-Lite models.
 2. **`daily.yml`.** Add the `Install Claude Code` and `Scout` steps before `Commit state`, and

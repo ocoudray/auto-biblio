@@ -581,3 +581,29 @@ def test_replay_refuses_an_impossible_week(triage_dir: Path, tmp_path: Path) -> 
     result = runner.invoke(app_with(), [a.replace("W41", "W60") for a in args])
     assert result.exit_code == 2
     assert "2026-W60" in result.stderr
+
+
+def test_a_second_replay_asks_the_new_jury(triage_dir: Path, tmp_path: Path) -> None:
+    out = tmp_path.parent / f"{tmp_path.name}-replay"
+    runner.invoke(app_with(), replay_args(triage_dir, out))
+    path = triage_dir / "config" / "llm.yaml"
+    prices = "input_usd_per_mtok: 0, output_usd_per_mtok: 0"
+    new = f'  new: {{id: "test:new", {prices}, batch_size: 15}}\n'
+    text = path.read_text().replace("models:\n", f"models:\n{new}")
+    text = text.replace("triage: [m]", "triage: [new, m]").replace("pick: [m]", "pick: [new, m]")
+    path.write_text(text)
+    result = runner.invoke(app_with(), replay_args(triage_dir, out))
+    assert result.exit_code == 0, result.output
+    report = (out / "report.md").read_text()
+    assert "| triage | test:new | 1 |" in report
+    assert "| pick | test:new | 1 |" in report
+
+
+def test_replay_refuses_a_missing_configuration(triage_dir: Path, tmp_path: Path) -> None:
+    out = tmp_path.parent / f"{tmp_path.name}-replay"
+    runner.invoke(app_with(), replay_args(triage_dir, out))
+    args = replay_args(triage_dir, out)
+    args[args.index("--config") + 1] = str(tmp_path / "typo")
+    assert runner.invoke(app_with(), args).exit_code == 2
+    args[args.index("--config") + 1] = str(triage_dir)  # the data directory, not its config/
+    assert runner.invoke(app_with(), args).exit_code == 1
