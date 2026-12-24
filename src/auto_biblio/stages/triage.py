@@ -151,7 +151,12 @@ class TriageStage:
             run_id=f"{now:%Y%m%dT%H%M%SZ}-triage",
             generated_at=now,
             scoring=report,
-            items=final_selection(scored, self._view.weights, self._cfg),
+            items=final_selection(
+                scored,
+                self._view.weights,
+                self._cfg,
+                self._config.analysis.relevance_threshold,
+            ),
             usage=tuple(outcome.usage),
             degradations=tuple(degradations),
         )

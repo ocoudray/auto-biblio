@@ -4,6 +4,8 @@ Only 👍 and 👎 are reliable labels; "already known" is neither, since it say
 relevance of the topic. Items shown without reaction become weak negatives after a grace
 period, but only count if `weak_negative_weight` is raised above its default of 0: an item
 nobody read is not a bad item. They never enter an evaluation.
+
+The score predicts the interest for the themes: landmark ideas are left out of the examples.
 """
 
 from collections.abc import Mapping, Sequence
@@ -55,12 +57,13 @@ def build_examples(
         grace_days: Delay after which a shown item without reaction is a weak negative.
 
     Returns:
-        One example per shown item that has a label, features taken from its latest showing.
+        One example per item shown for a theme that has a label, features taken from its latest
+        showing.
     """
     shown: dict[ItemId, tuple[TriageRun, dict[str, float]]] = {}
     for run in sorted(runs, key=lambda r: r.generated_at):
         for item in run.items:
-            if item.slot is not None:
+            if item.slot is not None and item.slot != "landmark":
                 shown[item.item_id] = (run, item.features.model_inputs(item.llm_rel))
     latest: dict[ItemId, FeedbackEvent] = {}
     for event in sorted(events, key=lambda e: e.at):

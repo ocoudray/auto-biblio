@@ -9,11 +9,12 @@ from itertools import islice, zip_longest
 from auto_biblio.domain.features import FAMILIES, FAMILY_OF, FeatureVector, SourceFamily, ThemeId
 from auto_biblio.domain.ids import ItemId
 from auto_biblio.domain.models import Item
-from auto_biblio.domain.triage import CandidateVia, ScoredItem
+from auto_biblio.domain.triage import CandidateVia, Evidence, ScoredItem, TriageVerdict
 from auto_biblio.repo_config.triage import RevenantConfig, TriageConfig
 
 SCOUT_MIN_IMPACT = 3
 """Lowest scouting impact worth one of the scouting places."""
+_EVIDENCE_RANK: Mapping[Evidence, int] = {"solid": 0, "partial": 1, "claim_only": 2}
 
 
 def is_excluded(item: Item, rules: Sequence[str]) -> bool:
@@ -219,31 +220,81 @@ def passes_llm_gate(item: ScoredItem, llm_gate: int) -> bool:
     return max(item.verdict.scores().values(), default=0) > llm_gate
 
 
+def pick_landmarks(
+    scored: Sequence[ScoredItem], cfg: TriageConfig, relevance_threshold: int
+) -> tuple[ScoredItem, ...]:
+    """Pick the ideas that could matter to the whole community.
+
+    The bar is higher outside the themes. An item the jury did not rate never qualifies.
+
+    Args:
+        scored: Every candidate.
+        cfg: The triage configuration.
+        relevance_threshold: Lowest LLM relevance (0-5) of an item of a theme.
+
+    Returns:
+        At most `landmark_max` items: by impact, then evidence, then final score.
+    """
+    ranked: list[tuple[int, int, float, ItemId, ScoredItem]] = []
+    for item in scored:
+        verdict = item.verdict
+        if verdict is None or verdict.impact is None:
+            continue
+        bar = (
+            cfg.landmark_impact
+            if _on_theme(verdict, relevance_threshold)
+            else cfg.landmark_impact_off_theme
+        )
+        if verdict.impact >= bar:
+            evidence = _EVIDENCE_RANK[verdict.evidence or "claim_only"]
+            ranked.append(
+                (-verdict.impact, evidence, -(item.final_score or 0.0), item.item_id, item)
+            )
+    ranked.sort(key=lambda entry: entry[:4])
+    return tuple(entry[-1] for entry in ranked[: cfg.landmark_max])
+
+
+def _on_theme(verdict: TriageVerdict, relevance_threshold: int) -> bool:
+    return max(verdict.scores().values(), default=0) >= relevance_threshold
+
+
 def final_selection(
-    scored: Sequence[ScoredItem], weights: Mapping[ThemeId, float], cfg: TriageConfig
+    scored: Sequence[ScoredItem],
+    weights: Mapping[ThemeId, float],
+    cfg: TriageConfig,
+    relevance_threshold: int,
 ) -> tuple[ScoredItem, ...]:
     """Select the items of the digest among scored candidates.
 
-    Items must pass the LLM gate and are taken by final score within the per-theme and total
-    quotas. Nothing pads a short selection.
+    Landmark ideas come first and use no quota. The other items must pass the LLM gate and
+    are taken by final score within the per-theme and total quotas. Nothing pads a short
+    selection.
 
     Args:
         scored: Every candidate, with its final score.
         weights: Weight of each theme.
         cfg: The triage configuration.
+        relevance_threshold: Lowest LLM relevance (0-5) of an item of a theme.
 
     Returns:
-        Every candidate, with `slot` and `theme` set on the selected ones.
+        Every candidate, with `slot` set on the selected ones, and `theme` on those of a theme.
     """
     updates: dict[ItemId, ScoredItem] = {}
+    for item in pick_landmarks(scored, cfg, relevance_threshold):
+        on_theme = item.verdict is not None and _on_theme(item.verdict, relevance_threshold)
+        theme = display_theme(item, weights) if on_theme else None
+        updates[item.item_id] = item.model_copy(update={"slot": "landmark", "theme": theme})
     per_theme: Counter[ThemeId] = Counter()
     ranked = sorted(scored, key=lambda s: (-(s.final_score or 0.0), s.item_id))
     for item in ranked:
         theme = display_theme(item, weights)
-        if theme is None or not passes_llm_gate(item, cfg.llm_gate):
-            continue
-        taken = sum(per_theme.values())
-        if taken >= cfg.selected or per_theme[theme] >= cfg.per_theme_max:
+        if (
+            item.item_id in updates
+            or theme is None
+            or not passes_llm_gate(item, cfg.llm_gate)
+            or per_theme.total() >= cfg.selected
+            or per_theme[theme] >= cfg.per_theme_max
+        ):
             continue
         per_theme[theme] += 1
         updates[item.item_id] = item.model_copy(update={"slot": "theme", "theme": theme})

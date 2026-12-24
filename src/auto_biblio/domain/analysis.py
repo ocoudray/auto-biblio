@@ -37,7 +37,8 @@ def plan_notes(
     """Decide, for each item of the digest, which note to write.
 
     The picks of the reading committee get a deep note or, in a week without picks journal, the
-    `deep_count` best items of the themes. The others, discoveries included, get a short one.
+    `deep_count` first items: landmark ideas, then the best of the themes. The others get a
+    short one.
     Items sharing a note (releases of one repository) are handled once, by the best ranked. An
     existing note is only rewritten to deepen it, or when the prompt of its depth changed.
 
@@ -49,13 +50,17 @@ def plan_notes(
         picked: The picks of the week, possibly none; None when they were not made.
 
     Returns:
-        One plan per selected item: the picks, then the others, best first.
+        One plan per selected item: the picks (or, without them, the landmark ideas), then the
+        others, best first.
     """
     plans: list[NotePlan] = []
     seen: set[ItemId] = set()
     deep_left = deep_count
     # Picks first: one sharing its note with a better ranked item must still get its deep note.
-    ranked = sorted(run.selected(), key=lambda s: s.item_id not in (picked or ()))
+    ranked = sorted(
+        run.selected(),
+        key=lambda s: s.slot != "landmark" if picked is None else s.item_id not in picked,
+    )
     for scored in ranked:
         note_id = note_id_for(scored.item_id)
         if note_id in seen:
@@ -65,7 +70,7 @@ def plan_notes(
         if picked is not None:
             deep = scored.item_id in picked
         else:
-            deep = scored.slot == "theme" and deep_left > 0
+            deep = scored.slot in {"landmark", "theme"} and deep_left > 0
         deep_left -= deep
         wanted: Depth = "deep" if deep else "short"
         plans.append(_decide(scored, note_id, wanted, existing.get(note_id), versions))
