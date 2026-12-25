@@ -110,3 +110,27 @@ def test_model_call_tokens_and_tpm() -> None:
         .models["flash"]
         .fits(10_000_000)
     )
+
+
+def test_scout_budget_has_a_default() -> None:
+    cfg = LLMConfig.model_validate(
+        {
+            "models": MODELS,
+            "chains": {"scout": ["flash"]},
+            "weekly_budget": {"usd": 0, "tokens": 1},
+        }
+    )
+    assert (cfg.scout_budget.usd, cfg.scout_budget.tokens) == (0, 1_000_000)
+    cfg.require("scout")
+
+
+def test_scout_chain_is_only_needed_by_the_scouting() -> None:
+    cfg = LLMConfig.model_validate(
+        {
+            "models": MODELS,
+            "chains": {"triage": ["flash"]},
+            "weekly_budget": {"usd": 0, "tokens": 1},
+        }
+    )
+    with pytest.raises(ConfigError, match="scout"):
+        cfg.require("scout")

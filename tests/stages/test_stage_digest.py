@@ -214,7 +214,8 @@ def test_digest_only_shows_the_picks(tmp_path: Path) -> None:
     mail = with_picks(tmp_path, "arxiv:2410.12345").run()
     for body in (mail.html, mail.text):
         assert "Agent harness" in body
-        assert "À lire cette semaine" in body
+        assert "Pour tes thèmes" in body
+        assert "Idées marquantes" not in body  # an empty section disappears
         assert "Méthode réutilisable." in body
         assert "Réserve : Un seul jeu." in body
         assert "Analyse : Worth it." in body

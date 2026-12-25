@@ -21,12 +21,13 @@ output through fixed templates, so their shape is stable and the pipeline can re
 
 ## Notes
 
-- The picks of the [reading committee](triage.md#reading-committee), or the `deep_count` best
-  items in a week without picks, get a **deep analysis** from their full text:
+- The landmark ideas and the picks of the [reading committee](triage.md#reading-committee), or the
+  `deep_count` first items in a week without them, get a **deep analysis** from their full text:
   problem, method, results, limitations, positioning, practical takeaways, links to explore,
   and a verdict that names the main weakness.
-- The other items, discoveries included, get a **short note** from their abstract: summary,
+- The other items get a **short note** from their abstract: summary,
   contribution and why it matters for your themes.
+- A landmark idea outside your themes has a note without theme.
 - A note is written once. It is rewritten only to deepen it, when the item comes back among
   the best, or when its prompt version changes. A deep note is never downgraded.
 - **`## Mes notes`**: write your own notes under this heading. The pipeline copies it
@@ -80,7 +81,8 @@ Notes are also linked to the notions of the [knowledge wiki](wiki.md) by the wee
 
 | Key | Default | Meaning |
 |---|---|---|
-| `max_picks` | 3 | most items the reading committee puts in the digest |
+| `max_picks` | 3 | most items the reading committee puts in the digest for the themes |
+| `max_landmarks` | 3 | most landmark ideas it puts there |
 | `deep_count` | 4 | items analysed from their full text in a week without picks |
 | `max_input_tokens` | 30000 | size cap of a full text |
 | `synthesis_max_input_tokens` | 40000 | size cap of the notes sent to write a theme page |

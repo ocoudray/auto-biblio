@@ -113,3 +113,25 @@ def test_chain_exhausted_names_skipped_models() -> None:
     with pytest.raises(ChainExhaustedError) as excinfo:
         ModelChain(runner, config, ignore_fallback).run(make_task())
     assert "t:free: skipped" in excinfo.value.attempts[0]
+
+
+def test_a_model_that_keeps_failing_is_given_up() -> None:
+    down = ProviderUnavailableError("t:free", "timeout")
+    runner = ScriptedRunner({"t:free": [down, down, 9], "t:paid": [1, 2, 3]})
+    llm = ModelChain(runner, CONFIG, ignore_fallback, give_up_after=2)
+    assert [llm.run(make_task()).output.value for _ in range(3)] == [1, 2, 3]
+    assert [model for model, _ in runner.calls].count("t:free") == 2
+
+
+def test_a_success_clears_the_failures_of_a_model() -> None:
+    down = ProviderUnavailableError("t:free", "timeout")
+    runner = ScriptedRunner({"t:free": [down, 1, down, 2], "t:paid": [8, 9]})
+    llm = ModelChain(runner, CONFIG, ignore_fallback, give_up_after=2)
+    assert [llm.run(make_task()).output.value for _ in range(4)] == [8, 1, 9, 2]
+
+
+def test_failing_models_are_tried_again_by_default() -> None:
+    down = ProviderUnavailableError("t:free", "timeout")
+    runner = ScriptedRunner({"t:free": [down, down, 5], "t:paid": [1, 2]})
+    llm = ModelChain(runner, CONFIG, ignore_fallback)
+    assert [llm.run(make_task()).output.value for _ in range(3)] == [1, 2, 5]

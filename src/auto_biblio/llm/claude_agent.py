@@ -2,7 +2,7 @@
 
 The Claude API needs a paid key; the Agent SDK also accepts the long-lived token of a Pro or
 Max plan (`claude setup-token`). Its command-line form is used here, so that the package does
-not depend on the SDK: only the weekly workflow installs Claude Code.
+not depend on the SDK: only the workflows install Claude Code.
 """
 
 import json

@@ -114,20 +114,33 @@ def model_for(spec: ModelSpec, settings: Settings) -> Model:  # pragma: no cover
     raise ConfigError(LLM_PATH.as_posix(), "models", msg)
 
 
-def llm_factory(runner: ModelRunner, config: LLMConfig, state_dir: Path) -> LLMFactory:
+def llm_factory(
+    runner: ModelRunner,
+    config: LLMConfig,
+    state_dir: Path,
+    *,
+    cached: bool = True,
+    give_up_after: int | None = None,
+) -> LLMFactory:
     """Assemble the LLM of a run: cache, then chain, then budget, then the provider call.
 
     Args:
         runner: Calls one model.
         config: The usable LLM configuration.
         state_dir: The data repository's `state/` directory (LLM cache).
+        cached: Whether answers are kept; a step with its own journal does not need it.
+        give_up_after: Failures in a row after which a model is skipped (see `ModelChain`).
 
     Returns:
         A factory taking the run's ledger and fallback hook.
     """
 
     def build(ledger: BudgetLedger, on_fallback: FallbackHook) -> StructuredLLM:
-        chain = ModelChain(BudgetedRunner(runner, ledger), config, on_fallback)
+        chain = ModelChain(
+            BudgetedRunner(runner, ledger), config, on_fallback, give_up_after=give_up_after
+        )
+        if not cached:
+            return chain
         return CachedLLM(chain, LLMCacheStore(state_dir), config)
 
     return build

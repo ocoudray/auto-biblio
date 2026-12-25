@@ -6,30 +6,84 @@ from builders import NOW
 from auto_biblio.domain.errors import LLMOutputInvalidError
 from auto_biblio.domain.feedback import FeedbackEvent
 from auto_biblio.domain.ids import ItemId
-from auto_biblio.domain.picks import FEEDBACK_SHOWN, PickAnswer, past_reactions, validate_picks
+from auto_biblio.domain.picks import (
+    FEEDBACK_SHOWN,
+    PickAnswer,
+    PickRun,
+    past_reactions,
+    validate_picks,
+)
+from auto_biblio.domain.triage import LLMUsage
 
 
-def answer(*refs: str) -> PickAnswer:
-    picks = [{"ref": ref, "reason": "r", "caveat": "c"} for ref in refs]
-    return PickAnswer.model_validate({"picks": picks, "passed_over": "p"})
+def entries(refs: tuple[str, ...]) -> list[dict[str, str]]:
+    return [{"ref": ref, "reason": "r", "caveat": "c"} for ref in refs]
 
 
-@pytest.mark.parametrize("refs", [(), ("p01",), ("p02", "p01")])
-def test_valid_answers(refs: tuple[str, ...]) -> None:
-    assert validate_picks(answer(*refs), {"p01", "p02"}, 2, "m") == answer(*refs)
+def answer(picks: tuple[str, ...] = (), landmarks: tuple[str, ...] = ()) -> PickAnswer:
+    return PickAnswer.model_validate(
+        {"landmarks": entries(landmarks), "picks": entries(picks), "passed_over": "p"}
+    )
+
+
+def check(given: PickAnswer) -> PickAnswer:
+    return validate_picks(
+        given,
+        {"p01", "p02", "p03", "p04"},
+        {"p01", "p03", "p04"},
+        max_picks=2,
+        max_landmarks=2,
+        model_id="m",
+    )
 
 
 @pytest.mark.parametrize(
-    ("refs", "message"),
+    ("picks", "landmarks"),
+    [((), ()), (("p01",), ()), (("p02", "p01"), ("p03",)), ((), ("p03", "p01"))],
+)
+def test_valid_answers(picks: tuple[str, ...], landmarks: tuple[str, ...]) -> None:
+    assert check(answer(picks, landmarks)) == answer(picks, landmarks)
+
+
+@pytest.mark.parametrize(
+    ("picks", "landmarks", "message"),
     [
-        (("p01", "p02", "p03"), "at most 2 picks, got 3"),
-        (("p01", "p01"), "picked twice"),
-        (("p09",), r"unknown refs \['p09'\]"),
+        (("p01", "p02", "p03"), (), "at most 2 picks, got 3"),
+        ((), ("p01", "p03", "p04"), "at most 2 landmarks, got 3"),
+        (("p01", "p01"), (), "p01 is picked twice"),
+        ((), ("p01", "p01"), "p01 is picked twice"),
+        (("p01",), ("p01",), "p01 is in both lists"),
+        ((), ("p02",), "p02 is not a landmark"),
+        (("p09",), ("p08",), r"unknown refs \['p08', 'p09'\]"),
     ],
 )
-def test_invalid_answers(refs: tuple[str, ...], message: str) -> None:
+def test_invalid_answers(picks: tuple[str, ...], landmarks: tuple[str, ...], message: str) -> None:
     with pytest.raises(LLMOutputInvalidError, match=message):
-        validate_picks(answer(*refs), {"p01", "p02", "p03"}, 2, "m")
+        check(answer(picks, landmarks))
+
+
+def journal(**overrides: object) -> PickRun:
+    usage = LLMUsage(
+        role="pick", model_id="m", input_tokens=1, output_tokens=1, cost_usd=0, cached=False
+    )
+    base: dict[str, object] = {
+        "week": "2026-W41",
+        "run_id": "r",
+        "generated_at": NOW,
+        "picks": [{"item_id": "a:1", "reason": "r", "caveat": "c"}],
+        "passed_over": "p",
+        "usage": usage,
+    }
+    return PickRun.model_validate(base | overrides)
+
+
+def test_an_older_journal_has_no_landmark() -> None:
+    assert journal().landmarks == ()
+
+
+def test_landmarks_come_before_the_picks() -> None:
+    run = journal(landmarks=[{"item_id": "a:2", "reason": "r", "caveat": "c"}])
+    assert run.item_ids() == ("a:2", "a:1")
 
 
 def event(number: int, item_id: str, polarity: int, comment: str | None = None) -> FeedbackEvent:

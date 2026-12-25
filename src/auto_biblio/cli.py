@@ -3,7 +3,7 @@
 import logging
 import re
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Annotated
 
@@ -17,16 +17,19 @@ from auto_biblio.domain.errors import (
     ChainExhaustedError,
     ConfigError,
     MailDeliveryError,
+    ReplayOutputError,
     SiteBuildError,
     SiteOutputError,
     TriageRunMissingError,
 )
+from auto_biblio.domain.ids import ItemId
 from auto_biblio.domain.learning import FixedScoring, build_examples, evaluate_variants
 from auto_biblio.domain.models import Clock
 from auto_biblio.domain.wiki.check import check_wiki
 from auto_biblio.domain.wiki.pages import load_wiki
 from auto_biblio.embeddings.cache import CachedEmbedder
 from auto_biblio.integrations.github_issues import GithubIssues
+from auto_biblio.llm.recorded import RecordingRunner
 from auto_biblio.log import configure_logging
 from auto_biblio.repo_config.loader import RepoConfig, load_repo_config
 from auto_biblio.scaffold import ScaffoldExistsError, scaffold_data_repo
@@ -40,6 +43,8 @@ from auto_biblio.stages.digest import DigestStage
 from auto_biblio.stages.feedback import FeedbackStage
 from auto_biblio.stages.pick import PickStage
 from auto_biblio.stages.refresh import SignalRefreshStage
+from auto_biblio.stages.replay import ReplayStage, ReplayTools
+from auto_biblio.stages.scout import GIVE_UP_AFTER, ScoutStage
 from auto_biblio.stages.site import SiteStage
 from auto_biblio.stages.triage import TriageStage
 from auto_biblio.stages.wiki_link import WikiLinkStage
@@ -50,7 +55,9 @@ from auto_biblio.store.items import ItemStore
 from auto_biblio.store.kb import KBStore
 from auto_biblio.store.picks import PickStore
 from auto_biblio.store.runs import RunStore
+from auto_biblio.store.scout import ScoutStore
 from auto_biblio.store.signals import SignalStore
+from auto_biblio.store.snapshot import prepare_replay_dir
 from auto_biblio.store.triage import TriageStore
 from auto_biblio.store.wiki import WikiStore
 from auto_biblio.wiring import REAL_SERVICES, Services, llm_factory, usable_llm_config
@@ -63,6 +70,7 @@ EXIT_HEALTH_ALERT = 3
 EXIT_MAIL_FAILED = 4
 EXIT_SITE_FAILED = 5
 EXIT_PICK_FAILED = 6
+EXIT_SCOUT_FAILED = 7
 HF_INTERVAL_S = 0.5
 FULLTEXT_CACHE = Path(".cache/fulltext")
 WEEK_PATTERN = re.compile(r"^\d{4}-W\d{2}$")
@@ -74,9 +82,16 @@ DataDirOption = Annotated[
 
 
 def _parse_week(value: str | None) -> str | None:
-    if value is not None and not WEEK_PATTERN.match(value):
-        message = f"--week must look like 2026-W41, got {value!r}"
+    if value is None:
+        return None
+    message = f"--week must be an ISO week like 2026-W41, got {value!r}"
+    if not WEEK_PATTERN.match(value):
         raise typer.BadParameter(message)
+    year, number = value.split("-W")
+    try:
+        date.fromisocalendar(int(year), int(number), 1)
+    except ValueError as exc:
+        raise typer.BadParameter(message) from exc
     return value
 
 
@@ -247,6 +262,43 @@ def create_app(  # noqa: C901, PLR0915 - one nested function per command keeps t
         )
 
     @app.command()
+    def scout(
+        data_dir: DataDirOption = None,
+        max_minutes: Annotated[
+            int, typer.Option("--max-minutes", min=1, help="Start no batch after this time.")
+        ] = 14,
+    ) -> None:
+        """Read every new item with a fast model and rate its possible impact."""
+        root = data_dir or settings.data_dir
+        config = _load_config(root)
+        state = root / "state"
+        try:
+            llm_config = usable_llm_config(config.require_llm(), settings)
+            stage = ScoutStage(
+                config.model_copy(update={"llm": llm_config}),
+                ItemStore.open(state),
+                ScoutStore.open(state),
+                RunStore(state),
+                llm_factory=llm_factory(
+                    services.model_runner(settings),
+                    llm_config,
+                    state,
+                    cached=False,
+                    give_up_after=GIVE_UP_AFTER,
+                ),
+                clock=clock,
+                time_limit=timedelta(minutes=max_minutes),
+            )
+        except ConfigError as exc:
+            raise _fail(str(exc), EXIT_CONFIG_ERROR) from exc
+        (report,) = stage.run().sources
+        typer.echo(f"scout: {report.status} ({report.received} to read, {report.new} read)")
+        if report.status == "failed":
+            raise _fail(report.error or "no item read", EXIT_SCOUT_FAILED)
+        if report.error:
+            typer.echo(f"degraded: {report.error}")
+
+    @app.command()
     def triage(data_dir: DataDirOption = None, week: WeekOption = None) -> None:
         """Triage the items of a week with the LLM and write the journal."""
         root = data_dir or settings.data_dir
@@ -267,8 +319,10 @@ def create_app(  # noqa: C901, PLR0915 - one nested function per command keeps t
                 SignalStore.open(state),
                 FeedbackStore.open(state),
                 TriageStore(state),
+                ScoutStore.open(state),
                 embedder=embedder,
-                llm_factory=llm_factory(runner, llm_config, state),
+                # A hanging model must not cost its whole timeout at every batch.
+                llm_factory=llm_factory(runner, llm_config, state, give_up_after=GIVE_UP_AFTER),
                 context=ContextFetcher(
                     client, config.triage.context_max_words, settings.github_token
                 ),
@@ -302,7 +356,10 @@ def create_app(  # noqa: C901, PLR0915 - one nested function per command keeps t
             raise _fail(str(exc), EXIT_CONFIG_ERROR) from exc
         except (ChainExhaustedError, BudgetExhaustedError) as exc:
             raise _fail(str(exc), EXIT_PICK_FAILED) from exc
-        typer.echo(f"{run.week}: {len(run.picks)} picks by {run.usage.model_id}")
+        typer.echo(
+            f"{run.week}: {len(run.landmarks)} landmark ideas, {len(run.picks)} picks "
+            f"by {run.usage.model_id}"
+        )
         for degradation in run.degradations:
             typer.echo(f"degraded: {degradation}")
 
@@ -468,6 +525,67 @@ def create_app(  # noqa: C901, PLR0915 - one nested function per command keeps t
         fixed = FixedScoring(cfg.weights, cfg.llm_weight)
         for name, auc in evaluate_variants(examples, cfg.learning, fixed).items():
             typer.echo(f"{name}: {'n/a' if auc is None else f'AUC {auc:.3f}'}")
+
+    @eval_app.command("replay")
+    def eval_replay(
+        week: Annotated[
+            str, typer.Option("--week", help="ISO week, e.g. 2026-W41.", callback=_parse_week)
+        ],
+        config_dir: Annotated[
+            Path,
+            typer.Option(
+                "--config", help="Configuration files to try.", exists=True, file_okay=False
+            ),
+        ],
+        out: Annotated[
+            Path, typer.Option("--out", help="Directory of the replay; reused if it is one.")
+        ],
+        expect: Annotated[
+            list[str] | None, typer.Option("--expect", help="Item to follow (repeatable).")
+        ] = None,
+        data_dir: DataDirOption = None,
+    ) -> None:
+        """Replay a past week on a copy of the state, and report the choices of the models."""
+        state = (data_dir or settings.data_dir) / "state"
+        try:
+            prepare_replay_dir(out, state, config_dir)
+            config = load_repo_config(out)
+            llm_config = usable_llm_config(config.require_llm(), settings)
+            recorder = RecordingRunner(services.model_runner(settings))
+            embedder = CachedEmbedder(
+                services.embedder(settings), out / settings.embeddings_cache_dir
+            )
+            with http_client(settings) as client:
+                tools = ReplayTools(
+                    scout_llm=llm_factory(
+                        recorder,
+                        llm_config,
+                        out / "state",
+                        cached=False,
+                        give_up_after=GIVE_UP_AFTER,
+                    ),
+                    # Not cached: a cached answer may come from the jury of the previous replay.
+                    weekly_llm=llm_factory(
+                        recorder,
+                        llm_config,
+                        out / "state",
+                        cached=False,
+                        give_up_after=GIVE_UP_AFTER,
+                    ),
+                    recorder=recorder,
+                    embedder=embedder,
+                    context=ContextFetcher(
+                        client, config.triage.context_max_words, settings.github_token
+                    ),
+                )
+                stage = ReplayStage(
+                    config.model_copy(update={"llm": llm_config}), state, out, tools
+                )
+                report = stage.run(week, [ItemId(item_id) for item_id in expect or ()])
+        except (ConfigError, ReplayOutputError) as exc:
+            raise _fail(str(exc), EXIT_CONFIG_ERROR) from exc
+        embedder.flush()
+        typer.echo(f"replay of {week}: {report}")
 
     @app.command()
     def health(data_dir: DataDirOption = None) -> None:

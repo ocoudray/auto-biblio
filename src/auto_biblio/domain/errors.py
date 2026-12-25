@@ -112,7 +112,7 @@ class ChainExhaustedError(AutoBiblioError):
 
 
 class BudgetExhaustedError(AutoBiblioError):
-    """A call would exceed the weekly budget."""
+    """A call would exceed the budget."""
 
     def __init__(self, limit: Literal["usd", "tokens"], needed: float, remaining: float) -> None:
         """Build the error.
@@ -247,3 +247,17 @@ class WikiFormatError(AutoBiblioError):
         self.origin = origin
         self.reason = message
         super().__init__(f"{origin}: {message}")
+
+
+class ReplayOutputError(AutoBiblioError):
+    """The output directory of a replay cannot be written safely."""
+
+    def __init__(self, out: str, reason: str) -> None:
+        """Build the error.
+
+        Args:
+            out: The output directory.
+            reason: Why it was refused.
+        """
+        self.out = out
+        super().__init__(f"cannot replay into {out}: {reason}")

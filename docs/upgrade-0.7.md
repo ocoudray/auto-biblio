@@ -59,3 +59,42 @@ models can run on a [Claude subscription](triage.md#claude-subscription).
 4. **`config/triage.yaml`.** Set `learning.weak_negative_weight` to 0: an item shown without
    reaction no longer counts against its topic.
 5. **`daily.yml`.** Pin the same version as `weekly.yml`: it reads the new 🔁 reaction.
+
+A daily [scouting](triage.md#scouting) step now has Claude Haiku read every new item. Pin the
+new version first: an older one rejects the new keys of `config/llm.yaml`.
+
+**Change `config/triage.yaml` in the same commit as the pin.** With `candidates: 50`, the value of
+every earlier version, the new version refuses the file, and the daily collection stops too. The
+new values are in the second list below. Run `auto-biblio validate-config` before pushing.
+
+1. **`config/llm.yaml`.** Add the `haiku` model, the `scout` chain and `scout_budget`, and set
+   `max_output_tokens: 8192` on the two Flash-Lite models.
+2. **`daily.yml`.** Add the `Install Claude Code` and `Scout` steps before `Commit state`, and
+   set the job's `timeout-minutes` to 45.
+3. **`weekly.yml`.** Move `Install Claude Code` before `Triage`, add the `Scout` step between
+   them, and raise the job's `timeout-minutes` (value below).
+4. **Both workflows.** Give `actions/checkout` the `ref` shown in the new files. On Sunday
+   the weekly run may wait for the daily one; without `ref` it would start from the commit
+   of its trigger, conflict with the scouting journal just pushed and lose the week's state.
+
+The ratings of the scouting now choose most of the candidates, Claude Opus judges them, and the
+digest starts with the [landmark ideas](triage.md#selection) of the week.
+
+1. **`config/triage.yaml`.** Set `candidates: 80` and add `scout_slots`, `popular_slots`,
+   `landmark_max`, `landmark_impact` and `landmark_impact_off_theme`. Keeping `candidates: 50`
+   with the default places is refused when the file is loaded: 45 + 15 places do not fit.
+   Remove the `discovery` section: it is still accepted, but ignored.
+2. **`config/llm.yaml`.** Put `opus` first in the `triage` chain, set its `batch_size` to 20, and
+   raise `weekly_budget.tokens` to 900000 for the six deep analyses a week can now have.
+3. **`config/analysis.yaml`.** Add `max_landmarks: 3` (the default).
+4. **`weekly.yml`.** Give the Claude token to the `Triage` step, and set the job's
+   `timeout-minutes` to 120.
+
+Popularity is now measured in votes per day since the publication, so the usual selection changes
+a little too: see [the scores](triage.md#scores).
+
+Journals already in `state/` stay readable. Try the new configuration on a past week with
+[`eval replay`](triage.md#replay-a-past-week) before the first digest.
+
+Scouting draws on the limits of the Claude subscription every day. If that is too much, give the
+`scout` chain an API model or only the Flash-Lite ones.

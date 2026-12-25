@@ -19,8 +19,10 @@ from auto_biblio.domain.ids import ItemId
 from auto_biblio.domain.learning import FixedScoring, ScoringModel, build_examples, fit_scoring
 from auto_biblio.domain.models import Clock, Item
 from auto_biblio.domain.scoring import ThemeAnchors, llm_relevance, prescore, theme_similarities
-from auto_biblio.domain.selection import final_selection, is_excluded, pick_discoveries, preselect
+from auto_biblio.domain.scout import MIN_COVERAGE, coverage
+from auto_biblio.domain.selection import allocate, final_selection, is_excluded
 from auto_biblio.domain.triage import (
+    CandidateVia,
     LLMUsage,
     ScoredItem,
     ScoringReport,
@@ -30,10 +32,11 @@ from auto_biblio.domain.triage import (
 from auto_biblio.embeddings import Embedder
 from auto_biblio.llm import StructuredLLM
 from auto_biblio.llm.chain import FallbackHook
-from auto_biblio.llm.prompts.triage_v1 import make_batches, to_inputs, triage_task
+from auto_biblio.llm.prompts.triage_v2 import make_batches, to_inputs, triage_task
 from auto_biblio.repo_config.loader import RepoConfig
 from auto_biblio.store.feedback import FeedbackStore
 from auto_biblio.store.items import ItemStore
+from auto_biblio.store.scout import ScoutStore
 from auto_biblio.store.signals import SignalStore
 from auto_biblio.store.triage import TriageStore
 
@@ -78,13 +81,14 @@ class _LLMOutcome:
 class TriageStage:
     """Runs the weekly triage and writes its journal."""
 
-    def __init__(  # noqa: PLR0913 - dependencies are injected explicitly
+    def __init__(  # noqa: PLR0913, PLR0917 - dependencies are injected explicitly
         self,
         config: RepoConfig,
         items: ItemStore,
         signals: SignalStore,
         feedback: FeedbackStore,
         store: TriageStore,
+        scout: ScoutStore,
         *,
         embedder: Embedder,
         llm_factory: LLMFactory,
@@ -99,6 +103,7 @@ class TriageStage:
             signals: Popularity signals.
             feedback: Feedback events.
             store: Weekly journals (read and written).
+            scout: Verdicts of the daily scouting.
             embedder: Local embedder.
             llm_factory: Builds the LLM of the run from its budget ledger and fallback hook.
             context: Snippets for items without summary.
@@ -113,6 +118,7 @@ class TriageStage:
         self._signals = signals
         self._feedback = feedback
         self._store = store
+        self._scout = scout
         self._embedder = embedder
         self._llm_factory = llm_factory
         self._context = context
@@ -132,10 +138,13 @@ class TriageStage:
         week = week or iso_week(now)
         past = [run for run in self._store.all() if run.week != week]
         degradations: list[str] = []
+        if self._cfg.discovery is not None:
+            logger.warning("triage.yaml: `discovery` is ignored, landmark ideas replaced it")
         pools = self._pools(now, past)
+        self._check_scouting(pools, now, degradations)
         features = self._features(pools, past, now, degradations)
-        candidates, discoveries = self._preselect(features, past)
-        chosen = [*candidates, *discoveries]
+        places = self._places(features, past)
+        chosen = list(places)
         snippets = self._context.fetch_many(
             [item for item in map(self._item, chosen) if not item.summary]
         )
@@ -144,13 +153,18 @@ class TriageStage:
         texts = {i.id: i.summary or snippets.get(i.id) for i in items}
         outcome = self._triage(items, texts, features, week, degradations)
         model, report = self._scoring(past, now)
-        scored = self._score(chosen, set(discoveries), features, outcome, model)
+        scored = self._score(places, features, outcome, model)
         run = TriageRun(
             week=week,
             run_id=f"{now:%Y%m%dT%H%M%SZ}-triage",
             generated_at=now,
             scoring=report,
-            items=final_selection(scored, self._view.weights, self._cfg),
+            items=final_selection(
+                scored,
+                self._view.weights,
+                self._cfg,
+                self._config.analysis.relevance_threshold,
+            ),
             usage=tuple(outcome.usage),
             degradations=tuple(degradations),
         )
@@ -164,6 +178,14 @@ class TriageStage:
             msg = f"unknown item {item_id}"
             raise KeyError(msg)
         return item
+
+    def _check_scouting(self, pools: _Pools, now: datetime, degradations: list[str]) -> None:
+        since = now - timedelta(days=self._cfg.window_days)
+        share = coverage(pools.pool, self._scout.all(), since)
+        if share == 0:
+            degradations.append("repérage absent : candidats choisis par popularité et par thèmes")
+        elif share < MIN_COVERAGE:
+            degradations.append(f"repérage : {int(share * 100)} % des nouveautés lues")
 
     def _pools(self, now: datetime, past: Sequence[TriageRun]) -> _Pools:
         reference_start = now - timedelta(days=self._cfg.reference_days)
@@ -224,15 +246,15 @@ class TriageStage:
             i.id: theme_similarities(v, anchors) for i, v in zip(items, item_vectors, strict=True)
         }
 
-    def _preselect(
+    def _places(
         self, features: dict[ItemId, FeatureVector], past: Sequence[TriageRun]
-    ) -> tuple[tuple[ItemId, ...], tuple[ItemId, ...]]:
+    ) -> dict[ItemId, CandidateVia]:
         shown = frozenset(i for run in past for i in run.shown_ids())
         vectors = list(features.values())
         prescores = {f.item_id: prescore(f, self._cfg.weights) for f in vectors}
-        candidates = preselect(vectors, prescores, shown, self._cfg)
-        rest = [f for f in vectors if f.item_id not in set(candidates)]
-        return candidates, pick_discoveries(rest, shown, self._cfg)
+        judged = frozenset(s.item_id for run in past for s in run.items if s.verdict is not None)
+        impacts = {i: record.impact for i, record in self._scout.all().items()}
+        return allocate(vectors, prescores, impacts, shown=shown, judged=judged, cfg=self._cfg)
 
     def _triage(
         self,
@@ -278,14 +300,13 @@ class TriageStage:
 
     def _score(
         self,
-        chosen: Sequence[ItemId],
-        discoveries: set[ItemId],
+        places: dict[ItemId, CandidateVia],
         features: dict[ItemId, FeatureVector],
         outcome: _LLMOutcome,
         model: ScoringModel,
     ) -> list[ScoredItem]:
         scored: list[ScoredItem] = []
-        for item_id in chosen:
+        for item_id, via in places.items():
             f = features[item_id]
             verdict = outcome.verdicts.get(item_id)
             llm_rel = llm_relevance(verdict, self._view.weights) if verdict else None
@@ -297,7 +318,7 @@ class TriageStage:
                     verdict=verdict,
                     llm_rel=llm_rel,
                     final_score=model.score(f.model_inputs(llm_rel)),
-                    discovery=item_id in discoveries,
+                    via=via,
                 )
             )
         return scored

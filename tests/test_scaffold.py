@@ -1,5 +1,6 @@
 from importlib.resources import files
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -93,11 +94,15 @@ def test_scaffolded_triage_config(tmp_path: Path) -> None:
     assert config.analysis == AnalysisConfig()
     llm = config.require_llm()
     assert [s.id for s in llm.chain("triage")] == [
+        "claude-agent:claude-opus-5-6",
         "google:gemini-3.5-flash-lite",
         "google:gemini-3.1-flash-lite",
         "google:gemma-4-31b-it",
     ]
     llm.require("triage", "pick", "short_note", "deep_analysis", "synthesis")
+    assert llm.chain("triage")[0].batch_size == 20  # 80 candidates in 4 calls
+    assert llm.weekly_budget.tokens == 900_000
+    assert "discovery" not in (tmp_path / "config/triage.yaml").read_text()
     for role in ("pick", "deep_analysis"):
         first, second, *_ = llm.chain(role)
         assert first.id == "claude-agent:claude-opus-5-6"
@@ -125,11 +130,80 @@ def test_workflows_pin_the_version(tmp_path: Path) -> None:
     assert '${WEEK:+--week "$WEEK"}' in weekly
 
 
-def weekly_steps(tmp_path: Path) -> dict[str, dict[str, object]]:
+def workflow_job(tmp_path: Path, file: str, job: str) -> dict[str, Any]:
     scaffold_data_repo(tmp_path, "1.2.3")
-    raw = yaml.safe_load((tmp_path / ".github/workflows/weekly.yml").read_text())
-    steps: list[dict[str, object]] = raw["jobs"]["triage"]["steps"]
-    return {str(step["name"]): step for step in steps if "name" in step}
+    raw = yaml.safe_load((tmp_path / ".github/workflows" / file).read_text())
+    return raw["jobs"][job]
+
+
+def steps_of(job: dict[str, Any]) -> dict[str, dict[str, object]]:
+    return {str(step["name"]): step for step in job["steps"] if "name" in step}
+
+
+def weekly_steps(tmp_path: Path) -> dict[str, dict[str, object]]:
+    return steps_of(workflow_job(tmp_path, "weekly.yml", "triage"))
+
+
+def test_daily_scouts_between_the_feedback_and_the_commit(tmp_path: Path) -> None:
+    job = workflow_job(tmp_path, "daily.yml", "collect")
+    steps = steps_of(job)
+    names = list(steps)
+    start = names.index("Ingest feedback")
+    assert names[start : start + 4] == [
+        "Ingest feedback",
+        "Install Claude Code",
+        "Scout",
+        "Commit state",
+    ]
+    assert job["timeout-minutes"] == 45
+    assert steps["Scout"]["timeout-minutes"] == 20
+    assert steps["Scout"]["run"] == "auto-biblio scout"
+    for name in ("Install Claude Code", "Scout"):
+        assert steps[name]["continue-on-error"] is True
+        assert "!cancelled()" in str(steps[name]["if"])
+
+
+def test_daily_model_secrets_only_reach_the_scouting(tmp_path: Path) -> None:
+    job = workflow_job(tmp_path, "daily.yml", "collect")
+    steps = steps_of(job)
+    for secret in ("CLAUDE_CODE_OAUTH_TOKEN", "GEMINI_API_KEY"):
+        assert [n for n, s in steps.items() if secret in str(s)] == ["Scout"]
+        assert secret not in str(job["env"])
+
+
+def test_weekly_catches_up_on_the_scouting_before_the_triage(tmp_path: Path) -> None:
+    job = workflow_job(tmp_path, "weekly.yml", "triage")
+    steps = steps_of(job)
+    assert job["timeout-minutes"] == 120
+    assert steps["Scout"]["timeout-minutes"] == 20
+    assert steps["Scout"]["continue-on-error"] is True
+    assert steps["Scout"]["run"] == "auto-biblio scout"
+
+
+@pytest.mark.parametrize(("file", "job"), [("daily.yml", "collect"), ("weekly.yml", "triage")])
+def test_a_run_that_waited_starts_from_the_latest_state(
+    tmp_path: Path, file: str, job: str
+) -> None:
+    # On Sunday the weekly run may wait for the daily one: by default it would check out the
+    # commit of its trigger, and conflict with the state the daily run has just pushed.
+    checkout = workflow_job(tmp_path, file, job)["steps"][0]
+    assert checkout["uses"] == "actions/checkout@v4"
+    assert checkout["with"] == {"ref": "${{ github.ref_name }}"}
+
+
+def test_scouting_models(tmp_path: Path) -> None:
+    scaffold_data_repo(tmp_path, "1.2.3")
+    llm = load_repo_config(tmp_path).require_llm()
+    chain = llm.chain("scout")
+    assert [s.id for s in chain] == [
+        "claude-agent:claude-haiku-5-5",
+        "google:gemini-3.5-flash-lite",
+        "google:gemini-3.1-flash-lite",
+    ]
+    assert chain[0].batch_size == 60
+    # A verdict takes up to 100 tokens: the default of 4096 could cut an answer short.
+    assert all(s.max_output_tokens == 8192 for s in chain)
+    assert llm.scout_budget.tokens == 1_000_000
 
 
 def test_weekly_builds_and_deploys_the_site_before_the_digest(tmp_path: Path) -> None:
@@ -166,8 +240,14 @@ def test_weekly_analysis_cannot_use_up_the_time_of_the_job(tmp_path: Path) -> No
 def test_weekly_picks_before_the_analysis_without_blocking(tmp_path: Path) -> None:
     steps = weekly_steps(tmp_path)
     names = list(steps)
-    start = names.index("Triage")
-    assert names[start : start + 4] == ["Triage", "Install Claude Code", "Pick", "Analyze"]
+    start = names.index("Install Claude Code")
+    assert names[start : start + 5] == [
+        "Install Claude Code",
+        "Scout",
+        "Triage",
+        "Pick",
+        "Analyze",
+    ]
     for name in ("Install Claude Code", "Pick"):
         assert steps[name]["continue-on-error"] is True
     assert steps["Pick"]["run"] == 'auto-biblio pick ${WEEK:+--week "$WEEK"}'
@@ -176,7 +256,7 @@ def test_weekly_picks_before_the_analysis_without_blocking(tmp_path: Path) -> No
 def test_subscription_token_only_reaches_the_steps_that_use_it(tmp_path: Path) -> None:
     steps = weekly_steps(tmp_path)
     holders = [name for name, step in steps.items() if "CLAUDE_CODE_OAUTH_TOKEN" in str(step)]
-    assert holders == ["Pick", "Analyze"]
+    assert holders == ["Scout", "Triage", "Pick", "Analyze"]
     text = (tmp_path / ".github/workflows/weekly.yml").read_text()
     assert text.count("secrets.CLAUDE_CODE_OAUTH_TOKEN") == len(holders)
 

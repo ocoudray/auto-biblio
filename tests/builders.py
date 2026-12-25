@@ -33,7 +33,8 @@ def make_item(  # noqa: PLR0913 - builder mirrors the model's fields
         summary=summary,
         url="https://example.com/x",  # pyright: ignore[reportArgumentType] - validated to HttpUrl
         authors=("A",),
-        published_at=None,
+        # GitHub always gives the creation date of the repositories it finds.
+        published_at=seen_at if source_type == "github_search" else None,
         first_seen=seen_at,
         sightings=(
             Sighting(
@@ -103,6 +104,8 @@ def make_verdict(
         "novelty": "high",
         "confidence": "medium",
         "reason": "Short reason.",
+        "impact": 2,
+        "evidence": "partial",
     }
     return TriageVerdict.model_validate(base | overrides)
 

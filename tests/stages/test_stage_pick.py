@@ -47,13 +47,13 @@ class Recorder(PipelineRunner):
         return super().run(task, spec)
 
 
-def scored(item_id: str, final: float, slot: str | None = "theme") -> ScoredItem:
+def scored(item_id: str, final: float, slot: str | None = "theme", impact: int = 2) -> ScoredItem:
     return ScoredItem.model_validate(
         {
             "item_id": item_id,
             "features": make_features(item_id),
             "prescore": 0.5,
-            "verdict": make_verdict(),
+            "verdict": make_verdict(impact=impact),
             "final_score": final,
             "slot": slot,
             "theme": "agentic",
@@ -61,9 +61,10 @@ def scored(item_id: str, final: float, slot: str | None = "theme") -> ScoredItem
     )
 
 
-def seed(tmp_path: Path) -> None:
+def seed(tmp_path: Path, *extra: ScoredItem) -> None:
     items = ItemStore.open(tmp_path)
-    for name, summary in (("1", "x" * 5000), ("2", None), ("3", "dropped by the triage")):
+    texts = {"1": "x" * 5000, "2": None, "3": "dropped by the triage", "4": "bold"}
+    for name, summary in texts.items():
         items.upsert(make_item(item_id=f"arxiv:2410.0000{name}", title=name, summary=summary))
     items.flush()
     TriageStore(tmp_path).write(
@@ -73,6 +74,7 @@ def seed(tmp_path: Path) -> None:
                 scored("arxiv:2410.00001", 0.5),
                 scored("arxiv:2410.00002", 0.9),
                 scored("arxiv:2410.00003", 0.8, slot=None),
+                *extra,
             ),
         )
     )
@@ -147,6 +149,21 @@ def test_the_model_sees_the_selection_and_the_reactions(tmp_path: Path) -> None:
     assert payload["past_reactions"] == [
         {"title": "3", "opinion": "not for me", "comment": "Trop théorique."}
     ]
+
+
+def test_landmarks_are_a_separate_list(tmp_path: Path) -> None:
+    seed(tmp_path, scored("arxiv:2410.00004", 0.1, slot="landmark", impact=5))
+    runner = Recorder()
+    run = build(tmp_path, runner).run(WEEK)
+    assert [p.item_id for p in run.landmarks] == ["arxiv:2410.00004"]
+    assert [p.item_id for p in run.picks] == ["arxiv:2410.00002"]
+    shortlist = json.loads(runner.prompts[0][1])["shortlist"]
+    assert [(c["title"], c["landmark"], c["impact"]) for c in shortlist] == [
+        ("2", False, 2),
+        ("1", False, 2),
+        ("4", True, 5),
+    ]
+    assert shortlist[2]["evidence"] == "partial"
 
 
 def test_fallback_is_reported(tmp_path: Path) -> None:

@@ -1,13 +1,16 @@
 from pathlib import Path
 
 import pytest
-from fakes import FakeRunner, ignore_fallback
+from builders import make_item
+from fakes import FakeRunner, PipelineRunner, ignore_fallback
 from pydantic import SecretStr
 
 from auto_biblio.config import Settings
 from auto_biblio.domain.budget import BudgetLedger
 from auto_biblio.domain.errors import ConfigError
 from auto_biblio.llm.cached import CachedLLM
+from auto_biblio.llm.chain import ModelChain
+from auto_biblio.llm.prompts.scout_v1 import scout_task
 from auto_biblio.publish.smtp import SmtpMailSender
 from auto_biblio.repo_config.llm import Budget, LLMConfig
 from auto_biblio.wiring import llm_factory, real_mail_sender, usable_llm_config
@@ -87,6 +90,22 @@ def test_llm_factory_builds_cached_chain(tmp_path: Path) -> None:
     build = llm_factory(FakeRunner(), CONFIG, tmp_path)
     llm = build(BudgetLedger(Budget(usd=1, tokens=1000)), ignore_fallback)
     assert isinstance(llm, CachedLLM)
+
+
+def test_llm_factory_without_cache(tmp_path: Path) -> None:
+    build = llm_factory(FakeRunner(), CONFIG, tmp_path, cached=False)
+    llm = build(BudgetLedger(Budget(usd=1, tokens=1000)), ignore_fallback)
+    assert isinstance(llm, ModelChain)
+
+
+def test_llm_factory_gives_up_on_a_failing_model(tmp_path: Path) -> None:
+    runner = PipelineRunner({"google:gemini-x": {"scout"}})
+    config = CONFIG.model_copy(update={"chains": {"scout": ("flash", "local")}})
+    build = llm_factory(runner, config, tmp_path, cached=False, give_up_after=1)
+    llm = build(BudgetLedger(Budget(usd=1, tokens=1_000_000)), ignore_fallback)
+    for _ in range(3):
+        llm.run(scout_task([make_item()])[0])
+    assert len(runner.calls) == 4
 
 
 def test_real_mail_sender() -> None:

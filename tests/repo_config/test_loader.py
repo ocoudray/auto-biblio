@@ -89,7 +89,7 @@ def test_loader_invalid_triage(tmp_path: Path) -> None:
 def test_empty_triage_file_means_defaults(tmp_path: Path) -> None:
     root = write_repo(tmp_path)
     (root / "config" / "triage.yaml").write_text("# nothing\n")
-    assert load_repo_config(root).triage.candidates == 50
+    assert load_repo_config(root).triage.candidates == 80
 
 
 def test_loader_reads_analysis(tmp_path: Path) -> None:

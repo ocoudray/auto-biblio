@@ -1,5 +1,5 @@
 {%- macro line(item) %}
-- {{ item.title }}{% if item.revenant %} [revient au goût du jour]{% endif %}{% if item.unverified %} [non vérifié]{% endif %}
+- {{ item.title }}{% if item.revenant %} [revient au goût du jour]{% endif %}{% if item.unverified %} [non vérifié]{% endif %}{% if item.to_confirm %} [à confirmer]{% endif %}
   {{ item.url }}
   {{ item.sources }}{% if item.item_type %} · {{ item.item_type }}{% endif %}
 {%- if item.reason %}
