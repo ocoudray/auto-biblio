@@ -24,7 +24,8 @@ journal: if the mail fails, re-run `digest` alone.
 `auto-biblio scout` has a fast model (Claude Haiku by default) read the title and the abstract
 of **every** item first seen during the last `window_days` days. Each gets an **impact** from 0
 (not about AI) to 5 (could change how things are done across a large part of AI), whatever its
-popularity, its authors or its distance to the themes. A bold claim with little support is
+popularity, its authors or its distance to the themes. Something that is not about AI gets 0,
+even a breakthrough in its own field. A bold claim with little support is
 rated for what it would change if it holds. The best ratings earn most of the candidate places
 of the [selection](#selection) below.
 
@@ -53,8 +54,12 @@ The triage puts every item on comparable scales before combining anything.
 
 - **Relevance**: `max over themes (weight × percentile)`, with two anchors per theme: the
   `description` and `label: keywords`.
-- **Popularity**: `log1p(growth) / days` over the window, ranked within its signal kind; the
-  best kind wins.
+- **Popularity**: `log1p(growth per day)` over the window, ranked within its signal kind; the
+  best kind wins. For an item found during the window, the votes it already had are averaged over
+  the days since its publication (since its discovery when the date is unknown), and the growth
+  observed since then counts when it is faster: a paper keeps the votes of its first day, and an
+  old repository found this week does not pass for a new success. A repository of unknown age
+  (found through a link) counts only for the stars seen arriving.
 - **Prescore**: `weights.relevance × relevance + weights.popularity × popularity +
   weights.multi_source × multi + weights.watched × watched`.
 - **Final score (fixed)**: `llm_weight × LLM relevance + (1 − llm_weight) × prescore`; an

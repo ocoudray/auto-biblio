@@ -29,6 +29,13 @@ def test_prompt_states_the_scale_and_the_rules() -> None:
         assert words in prompt
 
 
+def test_prompt_keeps_the_scale_for_ai_and_separates_2_from_3() -> None:
+    prompt = scout_task([make_item()])[0].system_prompt
+    assert "The scale is about AI only" in prompt
+    assert "beyond the item's own task" in prompt
+    assert "Do not hold back a 4" in prompt
+
+
 def test_answer_is_checked_against_the_batch() -> None:
     task, _ = scout_task([make_item()])
     with pytest.raises(LLMOutputInvalidError):

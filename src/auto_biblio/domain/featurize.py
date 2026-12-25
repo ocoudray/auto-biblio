@@ -172,7 +172,13 @@ def _popularities(
         for signal in inputs.histories.get(item_id, ()):
             by_kind[signal.kind].append(signal)
         velocities[item_id] = {
-            kind: velocity(history, inputs.window_start, inputs.now, item.first_seen)
+            kind: velocity(
+                history,
+                inputs.window_start,
+                inputs.now,
+                first_seen=item.first_seen,
+                published_at=item.published_at,
+            )
             for kind, history in by_kind.items()
         }
         for kind, value in velocities[item_id].items():

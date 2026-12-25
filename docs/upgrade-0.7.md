@@ -90,6 +90,9 @@ digest starts with the [landmark ideas](triage.md#selection) of the week.
 4. **`weekly.yml`.** Give the Claude token to the `Triage` step, and set the job's
    `timeout-minutes` to 120.
 
+Popularity is now measured in votes per day since the publication, so the usual selection changes
+a little too: see [the scores](triage.md#scores).
+
 Journals already in `state/` stay readable. Try the new configuration on a past week with
 [`eval replay`](triage.md#replay-a-past-week) before the first digest.
 
