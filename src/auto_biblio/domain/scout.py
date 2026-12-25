@@ -11,9 +11,11 @@ from auto_biblio.domain.errors import LLMOutputInvalidError
 from auto_biblio.domain.ids import ItemId
 from auto_biblio.domain.models import Item
 from auto_biblio.domain.selection import is_excluded
+from auto_biblio.domain.triage import MAX_IMPACT
 
 ScoutKind = Literal["architecture", "method", "result", "claim", "tool", "resource", "other"]
-MAX_IMPACT = 5
+MIN_COVERAGE = 0.95
+"""Share of the new items under which the digest reports an incomplete scouting."""
 
 
 def _known_kind(value: object) -> object:

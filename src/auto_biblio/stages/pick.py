@@ -1,13 +1,14 @@
 """Weekly picks: the reading committee, between the triage and the analysis."""
 
 import logging
+from collections.abc import Sequence
 
 from auto_biblio.domain.budget import BudgetLedger
 from auto_biblio.domain.errors import TriageRunMissingError
 from auto_biblio.domain.models import Clock, Item
-from auto_biblio.domain.picks import PickedItem, PickRun, past_reactions
+from auto_biblio.domain.picks import Pick, PickedItem, PickRun, past_reactions
 from auto_biblio.domain.triage import ScoredItem, TriageRun
-from auto_biblio.llm.prompts.pick_v1 import PickInput, pick_task
+from auto_biblio.llm.prompts.pick_v2 import PickInput, pick_task
 from auto_biblio.repo_config.loader import RepoConfig
 from auto_biblio.stages.triage import LLMFactory, iso_week
 from auto_biblio.store.feedback import FeedbackStore
@@ -92,23 +93,29 @@ class PickStage:
                 [_to_input(ref, scored, item) for ref, (scored, item) in candidates.items()],
                 past_reactions(self._feedback.all(), titles),
                 self._config.profile.themes,
-                self._config.analysis.max_picks,
+                max_picks=self._config.analysis.max_picks,
+                max_landmarks=self._config.analysis.max_landmarks,
             )
         )
+
+        def picked(entries: Sequence[Pick]) -> tuple[PickedItem, ...]:
+            return tuple(
+                PickedItem(item_id=candidates[p.ref][1].id, reason=p.reason, caveat=p.caveat)
+                for p in entries
+            )
+
         run = PickRun(
             week=week,
             run_id=f"{now:%Y%m%dT%H%M%SZ}-pick",
             generated_at=now,
-            picks=tuple(
-                PickedItem(item_id=candidates[p.ref][1].id, reason=p.reason, caveat=p.caveat)
-                for p in result.output.picks
-            ),
+            landmarks=picked(result.output.landmarks),
+            picks=picked(result.output.picks),
             passed_over=result.output.passed_over,
             usage=result.usage,
             degradations=tuple(degradations),
         )
         self._picks.write(run)
-        logger.info("picks %s: %d of %d items", week, len(run.picks), len(candidates))
+        logger.info("picks %s: %d of %d items", week, len(run.item_ids()), len(candidates))
         return run
 
     def _candidates(self, run: TriageRun) -> dict[str, tuple[ScoredItem, Item]]:
@@ -124,4 +131,7 @@ def _to_input(ref: str, scored: ScoredItem, item: Item) -> PickInput:
         sources=tuple(sorted({s.source for s in item.sightings})),
         text=item.summary[:TEXT_MAX_CHARS] if item.summary else None,
         first_opinion=scored.verdict.reason if scored.verdict else None,
+        landmark=scored.slot == "landmark",
+        impact=scored.verdict.impact if scored.verdict else None,
+        evidence=scored.verdict.evidence if scored.verdict else None,
     )

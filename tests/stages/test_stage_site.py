@@ -72,6 +72,21 @@ def test_stage_plans_and_builds(tmp_path: Path) -> None:
     assert plan.pages[PurePosixPath("index.md")].startswith("# Ma veille")
 
 
+def test_the_online_digest_starts_with_the_landmarks(tmp_path: Path) -> None:
+    stage, _ = seeded(tmp_path)
+    store = TriageStore(tmp_path / "state")
+    run = store.read("2026-W41")
+    assert run is not None
+    idea = run.items[0].model_copy(
+        update={"slot": "landmark", "theme": None, "verdict": make_verdict(evidence="claim_only")}
+    )
+    store.write(run.model_copy(update={"items": (idea,)}))
+    digest = stage.run(tmp_path / "out").pages[PurePosixPath("digests/2026-W41.md")]
+    assert "## Idées marquantes" in digest
+    assert "à confirmer" in digest
+    assert digest.count("Agent harness") == 1
+
+
 def test_stage_publishes_the_wiki(tmp_path: Path) -> None:
     domain = tmp_path / "wiki" / "llm"
     (domain / "img").mkdir(parents=True)

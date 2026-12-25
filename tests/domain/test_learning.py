@@ -69,6 +69,13 @@ def test_late_feedback_overrides_weak() -> None:
     assert [e.kind for e in examples] == ["positive"]
 
 
+def test_landmarks_are_not_learning_examples() -> None:
+    landmark = shown("a:1").model_copy(update={"slot": "landmark"})
+    run = make_run("2026-W38", (landmark, shown("a:2")), NOW - timedelta(days=30))
+    examples = build_examples([run], [event("a:1", 1), event("a:2", 1)], NOW, 14)
+    assert [e.item_id for e in examples] == ["a:2"]
+
+
 def synthetic(n_weeks: int, per_week: int, *, seed: int, signal: bool) -> list[LabeledExample]:
     rng = np.random.default_rng(seed)
     examples: list[LabeledExample] = []

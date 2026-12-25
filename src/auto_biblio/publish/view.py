@@ -40,10 +40,12 @@ class DigestItem(_Frozen):
     """Verdict of the deep analysis, when there is one."""
     caveat: str | None = None
     """The main doubt of the reading committee, for a pick."""
+    to_confirm: bool = False
+    """The text makes a claim without visible support."""
 
 
 class ThemeSection(_Frozen):
-    """The items of one theme."""
+    """The items of one theme, or another group with its label."""
 
     label: str
     items: tuple[DigestItem, ...]
@@ -243,7 +245,8 @@ class Committee(_Frozen):
     """Items of the week's selection left out of the digest."""
 
 
-PICKS_LABEL = "À lire cette semaine"
+LANDMARKS_LABEL = "Idées marquantes"
+PICKS_LABEL = "Pour tes thèmes"
 
 
 class DigestView(_Frozen):
@@ -300,6 +303,7 @@ def build_view(  # noqa: PLR0913 - the digest combines every weekly output
     links = notes or {}
     by_theme: defaultdict[ThemeId | None, list[DigestItem]] = defaultdict(list)
     discoveries: list[DigestItem] = []
+    landmarks: list[tuple[int, DigestItem]] = []
     for scored in run.selected():
         item = items.get(scored.item_id)
         if item is None:  # dropped from the store since: nothing left to show
@@ -307,9 +311,13 @@ def build_view(  # noqa: PLR0913 - the digest combines every weekly output
         line = _line(scored, item, run.week, repo, links.get(scored.item_id))
         if scored.slot == "discovery":
             discoveries.append(line)
+        elif scored.slot == "landmark":
+            impact = scored.verdict.impact if scored.verdict else None
+            landmarks.append((impact or 0, line))
         else:
             by_theme[scored.theme].append(line)
-    sections = tuple(
+    landmarks.sort(key=lambda entry: -entry[0])  # stable: the best score first at equal impact
+    themes = tuple(
         ThemeSection(label=t.label, items=tuple(by_theme[ThemeId(t.id)]))
         for t in profile.themes
         if by_theme[ThemeId(t.id)]
@@ -321,7 +329,7 @@ def build_view(  # noqa: PLR0913 - the digest combines every weekly output
     )
     return DigestView(
         week=run.week,
-        sections=sections,
+        sections=(*_section(LANDMARKS_LABEL, [line for _, line in landmarks]), *themes),
         discoveries=tuple(discoveries),
         health=health,
         scoring_version=run.scoring.version,
@@ -333,6 +341,11 @@ def build_view(  # noqa: PLR0913 - the digest combines every weekly output
         kb_changes=changes or KBChanges(),
         online_url=online_url,
     )
+
+
+def _section(label: str, items: Sequence[DigestItem]) -> tuple[ThemeSection, ...]:
+    """Build a section, or nothing when it would be empty."""
+    return (ThemeSection(label=label, items=tuple(items)),) if items else ()
 
 
 def _line(
@@ -353,6 +366,7 @@ def _line(
         down_url=feedback_issue_url(repo, item.id, -1, week) if repo else None,
         note_url=note.url if note else None,
         verdict=note.verdict if note else None,
+        to_confirm=verdict is not None and verdict.evidence == "claim_only",
     )
 
 
@@ -367,7 +381,7 @@ def build_picks_view(  # noqa: PLR0913, PLR0917 - the digest combines every week
     notes: Mapping[ItemId, NoteLink] | None = None,
     online_url: str | None = None,
 ) -> DigestView:
-    """Assemble the digest of a week whose picks were made: only the picks are shown.
+    """Assemble the digest of a week whose picks were made: only they are shown.
 
     Args:
         run: The weekly triage journal.
@@ -384,15 +398,24 @@ def build_picks_view(  # noqa: PLR0913, PLR0917 - the digest combines every week
     """
     links = notes or {}
     scored = {s.item_id: s for s in run.selected()}
-    lines = tuple(
-        _pick_line(pick, _line(scored[pick.item_id], item, run.week, repo, links.get(item.id)))
-        for pick in picks.picks
-        if pick.item_id in scored and (item := items.get(pick.item_id)) is not None
+
+    def lines(chosen: Sequence[PickedItem], prefix: str = "") -> tuple[DigestItem, ...]:
+        return tuple(
+            _line(scored[pick.item_id], item, run.week, repo, links.get(item.id)).model_copy(
+                update={"reason": f"{prefix}{pick.reason}", "caveat": pick.caveat}
+            )
+            for pick in chosen
+            if pick.item_id in scored and (item := items.get(pick.item_id)) is not None
+        )
+
+    sections = (
+        *_section(LANDMARKS_LABEL, lines(picks.landmarks, "Ce qui change : ")),
+        *_section(PICKS_LABEL, lines(picks.picks)),
     )
     full = build_view(run, items, profile, health, repo, online_url=online_url)
     return full.model_copy(
         update={
-            "sections": (ThemeSection(label=PICKS_LABEL, items=lines),) if lines else (),
+            "sections": sections,
             "discoveries": (),
             "unverified": 0,
             "cost_usd": full.cost_usd + picks.usage.cost_usd,
@@ -401,11 +424,7 @@ def build_picks_view(  # noqa: PLR0913, PLR0917 - the digest combines every week
             "committee": Committee(
                 model_id=picks.usage.model_id,
                 passed_over=picks.passed_over,
-                others=full.count - len(lines),
+                others=full.count - sum(len(section.items) for section in sections),
             ),
         }
     )
-
-
-def _pick_line(pick: PickedItem, line: DigestItem) -> DigestItem:
-    return line.model_copy(update={"reason": pick.reason, "caveat": pick.caveat})

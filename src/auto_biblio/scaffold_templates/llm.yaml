@@ -17,7 +17,8 @@
 #
 # Roles get the model their prompt size and value call for:
 #   - scouting (every new item, around 240K tokens on a weekday): Claude Haiku, then Flash-Lite;
-#   - triage, short notes and wiki links (small prompts, most calls): Flash-Lite, then Gemma;
+#   - triage (the jury: 80 candidates in 4 calls): Claude Opus, then Flash-Lite and Gemma;
+#   - short notes and wiki links (small prompts, most calls): Flash-Lite, then Gemma;
 #   - picks and deep analyses (few calls, most value): Claude Opus, then the Flash models;
 #   - theme page (up to 30-40K input tokens, few calls): the Flash models,
 #     each with its own 20 requests per day, then Flash-Lite. Never Gemma: its 16K tokens per
@@ -39,7 +40,7 @@ models:
     id: claude-agent:claude-opus-5-6
     input_usd_per_mtok: 0
     output_usd_per_mtok: 0
-    batch_size: 1
+    batch_size: 20                 # candidates per call of the triage
     max_output_tokens: 16000       # only used to estimate the token budget
     max_retries: 1                 # Claude Code already retries by itself
     timeout_s: 420
@@ -105,7 +106,7 @@ models:
 # Models tried in order; a model whose API key is missing is skipped.
 chains:
   scout: [haiku, flash-lite, flash-lite-3.1]
-  triage: [flash-lite, flash-lite-3.1, gemma]
+  triage: [opus, flash-lite, flash-lite-3.1, gemma]
   short_note: [flash-lite, flash-lite-3.1, gemma]
   pick: [opus, flash-3.8, flash-3.7, flash-3.6, flash-3, flash-lite]
   deep_analysis: [opus, flash-3.8, flash-3.7, flash-3.6, flash-3, flash-lite]
@@ -115,7 +116,7 @@ chains:
 # Weekly caps: tokens count for every model, dollars for paid ones only.
 weekly_budget:
   usd: 0
-  tokens: 600000
+  tokens: 900000
 
 # Caps of one scouting run (daily, plus a catch-up on Sunday), apart from the weekly caps.
 scout_budget:

@@ -26,6 +26,8 @@ def verdict(ref: str, **overrides: object) -> TriageVerdict:
         "novelty": "high",
         "confidence": "medium",
         "reason": "Short reason.",
+        "impact": 2,
+        "evidence": "partial",
     }
     return TriageVerdict.model_validate(base | overrides)
 
@@ -57,6 +59,41 @@ def test_validate_batch_score_out_of_range() -> None:
 def test_validate_batch_reason_too_long() -> None:
     with pytest.raises(LLMOutputInvalidError, match="longer than 30 words"):
         check(verdict("i01", reason="word " * 31), verdict("i02"))
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"impact": None}, "i01: impact is missing"),
+        ({"impact": 6}, "i01: impact must be between 0 and 5"),
+        ({"impact": -1}, "i01: impact must be between 0 and 5"),
+        ({"evidence": None}, "i01: evidence is missing"),
+    ],
+)
+def test_validate_batch_needs_impact_and_evidence(
+    overrides: dict[str, object], message: str
+) -> None:
+    with pytest.raises(LLMOutputInvalidError, match=message):
+        check(verdict("i01", **overrides), verdict("i02"))
+
+
+def test_a_journal_without_the_new_fields_still_loads() -> None:
+    old = scored("a:1", "discovery", 0.5).model_dump(mode="json")
+    old["verdict"] = {
+        "ref": "i01",
+        "relevance": [],
+        "item_type": "tool",
+        "novelty": "low",
+        "confidence": "low",
+        "reason": "Old.",
+    }
+    old.pop("via", None)
+    item = ScoredItem.model_validate(old)
+    assert item.verdict is not None
+    assert item.verdict.impact is None
+    assert item.verdict.evidence is None
+    assert item.via is None
+    assert item.slot == "discovery"
 
 
 def scored(item_id: str, slot: str | None, final: float | None) -> ScoredItem:

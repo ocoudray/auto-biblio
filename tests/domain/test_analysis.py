@@ -165,3 +165,8 @@ def test_picks_get_the_deep_notes() -> None:
 def test_a_week_without_any_pick_has_no_deep_note() -> None:
     plans = plan_notes(make_run("2026-W41", (scored("a:1", 0.9),)), {}, 2, VERSIONS, picked=())
     assert [p.depth for p in plans] == ["short"]
+
+
+def test_landmarks_get_deep_notes_first_without_picks() -> None:
+    items = (scored("a:1", 0.9), scored("l:1", 0.2, slot="landmark", theme=None))
+    assert plans_of(items, deep=1) == [("l:1", "deep", "create"), ("a:1", "short", "create")]

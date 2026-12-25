@@ -65,6 +65,8 @@ def verdicts_for(task: LLMTask[TriageBatch]) -> TriageBatch:
                 "novelty": "high",
                 "confidence": "high",
                 "reason": f"About {title}.",
+                "impact": 5 if "breakthrough" in title else 2,
+                "evidence": "partial",
             }
         )
     return TriageBatch.model_validate({"verdicts": verdicts})
@@ -119,12 +121,15 @@ def answer_for(  # noqa: PLR0911 - one answer per kind of task
             "links": [{"ref": n["ref"], "notions": linked, "missing": ["KV cache"]} for n in notes]
         }
     if name == "PickAnswer":
-        shortlist = cast("list[dict[str, str]]", json.loads(task.user_prompt)["shortlist"])
+        shortlist = cast("list[dict[str, object]]", json.loads(task.user_prompt)["shortlist"])
+        entries = [
+            {"ref": c["ref"], "reason": f"Lire {c['title']}.", "caveat": "Un seul jeu."}
+            for c in shortlist
+        ]
+        landmarks = [e for e, c in zip(entries, shortlist, strict=True) if c["landmark"]]
         return {
-            "picks": [
-                {"ref": c["ref"], "reason": f"Lire {c['title']}.", "caveat": "Un seul jeu."}
-                for c in shortlist[:1]
-            ],
+            "landmarks": landmarks[:1],
+            "picks": [e for e in entries if e not in landmarks][:1],
             "passed_over": "Rien de neuf ailleurs.",
         }
     if name == "ScoutBatch":

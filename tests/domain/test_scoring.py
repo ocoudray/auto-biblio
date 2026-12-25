@@ -55,8 +55,70 @@ def test_relevance_applies_theme_weight() -> None:
 
 def test_velocity_new_item_single_observation() -> None:
     history = [make_signal(value=800, observed_at=NOW)]
-    result = velocity(history, WEEK_AGO, NOW, first_seen=NOW - timedelta(days=2))
-    assert result == pytest.approx(math.log1p(800) / 2)
+    born = NOW - timedelta(days=2)
+    result = velocity(history, WEEK_AGO, NOW, first_seen=born, published_at=born)
+    assert result == pytest.approx(math.log1p(800 / 2))
+
+
+def test_velocity_new_item_keeps_the_votes_of_its_first_observation() -> None:
+    history = [
+        make_signal(kind="hf_upvotes", value=170, observed_at=NOW - timedelta(days=4)),
+        make_signal(kind="hf_upvotes", value=280, observed_at=NOW),
+    ]
+    born = NOW - timedelta(days=4)
+    result = velocity(history, WEEK_AGO, NOW, first_seen=born, published_at=None)
+    assert result == pytest.approx(math.log1p(280 / 4))
+
+
+def test_velocity_spreads_the_stars_of_an_old_repository_found_this_week() -> None:
+    history = [make_signal(value=50_000, observed_at=NOW)]
+    result = velocity(
+        history,
+        WEEK_AGO,
+        NOW,
+        first_seen=NOW - timedelta(days=2),
+        published_at=NOW - timedelta(days=1000),
+    )
+    assert result == pytest.approx(math.log1p(50))
+
+
+def test_velocity_prefers_the_observed_growth_of_an_old_repository_taking_off() -> None:
+    history = [
+        make_signal(value=1000, observed_at=NOW - timedelta(days=2)),
+        make_signal(value=3000, observed_at=NOW),
+    ]
+    result = velocity(
+        history,
+        WEEK_AGO,
+        NOW,
+        first_seen=NOW - timedelta(days=2),
+        published_at=NOW - timedelta(days=1000),
+    )
+    assert result == pytest.approx(math.log1p(2000 / 2))
+
+
+def test_velocity_counts_only_the_observed_stars_of_a_repository_of_unknown_age() -> None:
+    first_seen = NOW - timedelta(days=2)
+    history = [
+        make_signal(value=51_600, observed_at=first_seen),
+        make_signal(value=51_620, observed_at=NOW),
+    ]
+    grown = velocity(history, WEEK_AGO, NOW, first_seen=first_seen, published_at=None)
+    assert grown == pytest.approx(math.log1p(20 / 2))
+    alone = velocity(history[:1], WEEK_AGO, NOW, first_seen=first_seen, published_at=None)
+    assert alone is None
+
+
+def test_velocity_ranks_more_votes_per_day_first_whatever_the_age() -> None:
+    def speed(value: int, days: int) -> float | None:
+        born = NOW - timedelta(days=days)
+        history = [make_signal(value=value, observed_at=NOW)]
+        return velocity(history, WEEK_AGO, NOW, first_seen=born, published_at=born)
+
+    older, newer = speed(280, 4), speed(50, 1)
+    assert older is not None
+    assert newer is not None
+    assert older > newer
 
 
 def test_velocity_delta_over_window() -> None:
@@ -65,8 +127,9 @@ def test_velocity_delta_over_window() -> None:
         make_signal(value=150, observed_at=NOW - timedelta(days=3)),
         make_signal(value=200, observed_at=NOW),
     ]
-    result = velocity(history, WEEK_AGO, NOW, first_seen=NOW - timedelta(days=40))
-    assert result == pytest.approx(math.log1p(100) / 7)
+    old = NOW - timedelta(days=40)
+    result = velocity(history, WEEK_AGO, NOW, first_seen=old, published_at=old)
+    assert result == pytest.approx(math.log1p(100 / 7))
 
 
 def test_velocity_old_item_two_observations_in_window() -> None:
@@ -74,8 +137,9 @@ def test_velocity_old_item_two_observations_in_window() -> None:
         make_signal(value=10, observed_at=NOW - timedelta(days=4)),
         make_signal(value=30, observed_at=NOW),
     ]
-    result = velocity(history, WEEK_AGO, NOW, first_seen=NOW - timedelta(days=40))
-    assert result == pytest.approx(math.log1p(20) / 4)
+    old = NOW - timedelta(days=40)
+    result = velocity(history, WEEK_AGO, NOW, first_seen=old, published_at=old)
+    assert result == pytest.approx(math.log1p(20 / 4))
 
 
 def test_velocity_negative_delta_clamped() -> None:
@@ -83,12 +147,14 @@ def test_velocity_negative_delta_clamped() -> None:
         make_signal(value=50, observed_at=NOW - timedelta(days=8)),
         make_signal(value=40, observed_at=NOW),
     ]
-    assert velocity(history, WEEK_AGO, NOW, first_seen=NOW - timedelta(days=60)) == 0.0
+    old = NOW - timedelta(days=60)
+    assert velocity(history, WEEK_AGO, NOW, first_seen=old, published_at=old) == 0.0
 
 
 def test_velocity_none_without_observation() -> None:
     history = [make_signal(observed_at=NOW - timedelta(days=30))]
-    assert velocity(history, WEEK_AGO, NOW, first_seen=NOW - timedelta(days=30)) is None
+    old = NOW - timedelta(days=30)
+    assert velocity(history, WEEK_AGO, NOW, first_seen=old, published_at=old) is None
 
 
 def test_no_signal_is_neutral() -> None:

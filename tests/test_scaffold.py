@@ -94,11 +94,15 @@ def test_scaffolded_triage_config(tmp_path: Path) -> None:
     assert config.analysis == AnalysisConfig()
     llm = config.require_llm()
     assert [s.id for s in llm.chain("triage")] == [
+        "claude-agent:claude-opus-5-6",
         "google:gemini-3.5-flash-lite",
         "google:gemini-3.1-flash-lite",
         "google:gemma-4-31b-it",
     ]
     llm.require("triage", "pick", "short_note", "deep_analysis", "synthesis")
+    assert llm.chain("triage")[0].batch_size == 20  # 80 candidates in 4 calls
+    assert llm.weekly_budget.tokens == 900_000
+    assert "discovery" not in (tmp_path / "config/triage.yaml").read_text()
     for role in ("pick", "deep_analysis"):
         first, second, *_ = llm.chain(role)
         assert first.id == "claude-agent:claude-opus-5-6"
@@ -170,7 +174,7 @@ def test_daily_model_secrets_only_reach_the_scouting(tmp_path: Path) -> None:
 def test_weekly_catches_up_on_the_scouting_before_the_triage(tmp_path: Path) -> None:
     job = workflow_job(tmp_path, "weekly.yml", "triage")
     steps = steps_of(job)
-    assert job["timeout-minutes"] == 90
+    assert job["timeout-minutes"] == 120
     assert steps["Scout"]["timeout-minutes"] == 20
     assert steps["Scout"]["continue-on-error"] is True
     assert steps["Scout"]["run"] == "auto-biblio scout"
@@ -252,7 +256,7 @@ def test_weekly_picks_before_the_analysis_without_blocking(tmp_path: Path) -> No
 def test_subscription_token_only_reaches_the_steps_that_use_it(tmp_path: Path) -> None:
     steps = weekly_steps(tmp_path)
     holders = [name for name, step in steps.items() if "CLAUDE_CODE_OAUTH_TOKEN" in str(step)]
-    assert holders == ["Scout", "Pick", "Analyze"]
+    assert holders == ["Scout", "Triage", "Pick", "Analyze"]
     text = (tmp_path / ".github/workflows/weekly.yml").read_text()
     assert text.count("secrets.CLAUDE_CODE_OAUTH_TOKEN") == len(holders)
 

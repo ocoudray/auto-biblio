@@ -257,13 +257,13 @@ def test_pick_then_digest_only_shows_the_picks(triage_dir: Path, tmp_path: Path)
     runner.invoke(app_with(), ["triage", *where])
     result = runner.invoke(app_with(), ["pick", *where])
     assert result.exit_code == 0, result.output
-    assert "2026-W41: 1 picks by test:m" in result.output
+    assert "2026-W41: 0 landmark ideas, 1 picks by test:m" in result.output
     result = runner.invoke(app_with(), ["analyze", *where])
     assert result.exit_code == 0, result.output
     target = tmp_path / "digest.html"
     runner.invoke(app_with(), ["digest", *where, "--dry-run", str(target)])
     html = target.read_text()
-    assert "À lire cette semaine" in html
+    assert "Pour tes thèmes" in html
     assert html.count("Réserve : ") == 1
 
 
@@ -294,6 +294,42 @@ def test_scout_command(triage_dir: Path) -> None:
     assert "scout: ok (4 to read, 4 read)" in result.output
     assert len(ScoutStore.open(triage_dir / "state").all()) == 4
     assert not (triage_dir / "state" / "llm_cache").exists()
+
+
+def test_triage_uses_the_scouting(triage_dir: Path) -> None:
+    where = ["--data-dir", str(triage_dir)]
+    assert "repérage absent" in runner.invoke(app_with(), ["triage", *where]).output
+    runner.invoke(app_with(), ["scout", *where])
+    result = runner.invoke(app_with(), ["triage", *where])
+    assert result.exit_code == 0, result.output
+    assert "repérage" not in result.output
+
+
+def test_triage_gives_up_on_a_failing_model(triage_dir: Path) -> None:
+    # A hanging model must not use up the time of the weekly job on every batch.
+    path = triage_dir / "config" / "llm.yaml"
+    prices = "input_usd_per_mtok: 0, output_usd_per_mtok: 0"
+    slow = f'  slow: {{id: "test:slow", {prices}, batch_size: 1}}\n'
+    text = path.read_text().replace("models:\n", f"models:\n{slow}")
+    path.write_text(text.replace("triage: [m]", "triage: [slow, m]"))
+    items = ItemStore.open(triage_dir / "state")
+    for i in range(4):
+        items.upsert(make_item(item_id=f"arxiv:2410.1000{i}", title=f"Agent {i}", seen_at=NOW))
+    items.flush()
+    pipeline = PipelineRunner({"test:slow": {"triage"}})
+
+    def slow_runner(_settings: Settings) -> PipelineRunner:
+        return pipeline
+
+    failing = replace(services(), model_runner=slow_runner)
+    app = create_app(factory_of(), clock=lambda: NOW, services=failing, http_client=offline)
+    result = runner.invoke(app, ["triage", "--data-dir", str(triage_dir)])
+    assert result.exit_code == 0, result.output
+    run = TriageStore(triage_dir / "state").latest()
+    assert run is not None
+    batches = len(run.items)  # one item per call
+    assert batches > 2
+    assert pipeline.calls.count("triage") == batches + 2  # the slow model is tried twice only
 
 
 def test_scout_reports_a_failed_model(triage_dir: Path) -> None:
@@ -474,3 +510,100 @@ def test_wiki_link_without_wiki(data_dir: Path) -> None:
     result = runner.invoke(app_with(), ["wiki", "link", "--data-dir", str(data_dir)])
     assert result.exit_code == 0
     assert "no wiki/ directory" in result.output
+
+
+def replay_args(root: Path, out: Path, *extra: str) -> list[str]:
+    where = ["--data-dir", str(root), "--config", str(root / "config"), "--out", str(out)]
+    return ["eval", "replay", "--week", "2026-W41", *where, *extra]
+
+
+def files_of(root: Path) -> dict[Path, bytes]:
+    return {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+
+def test_replay_writes_a_report_and_nothing_else(triage_dir: Path, tmp_path: Path) -> None:
+    items = ItemStore.open(triage_dir / "state")
+    idea = "arxiv:2410.00009"
+    items.upsert(make_item(item_id=idea, title="A breakthrough", seen_at=NOW))
+    items.flush()
+    before = files_of(triage_dir)
+    outbox = Outbox()
+    out = tmp_path.parent / f"{tmp_path.name}-replay"
+    args = replay_args(triage_dir, out, "--expect", idea, "--expect", "arxiv:2410.99999")
+    result = runner.invoke(app_with(outbox), args)
+    assert result.exit_code == 0, result.output
+    report = (out / "report.md").read_text()
+    assert "5 nouveautés lues sur 5 (100 %)" in report
+    assert f"- {idea} : candidat (scout)" in report
+    assert "- arxiv:2410.99999 : absent" in report
+    assert "| scout | test:m | 1 |" in report
+    assert "| triage | test:m | 1 |" in report
+    assert "| pick | test:m | 1 |" in report
+    assert "Ce qui change" in report
+    assert files_of(triage_dir) == before
+    assert outbox.sent == []
+
+
+def test_a_second_replay_reuses_the_scouting(triage_dir: Path, tmp_path: Path) -> None:
+    out = tmp_path.parent / f"{tmp_path.name}-replay"
+    runner.invoke(app_with(), replay_args(triage_dir, out))
+    result = runner.invoke(app_with(), replay_args(triage_dir, out))
+    assert result.exit_code == 0, result.output
+    report = (out / "report.md").read_text()
+    assert "4 nouveautés lues sur 4 (100 %)" in report
+    assert "| scout | test:m |" not in report
+
+
+def test_replay_goes_on_without_the_committee(triage_dir: Path, tmp_path: Path) -> None:
+    def runner_down(_settings: Settings) -> PipelineRunner:
+        return PipelineRunner({"test:m": {"pick", "scout"}})
+
+    down = replace(services(), model_runner=runner_down)
+    app = create_app(factory_of(), clock=lambda: NOW, services=down, http_client=offline)
+    out = tmp_path.parent / f"{tmp_path.name}-replay"
+    result = runner.invoke(app, replay_args(triage_dir, out))
+    assert result.exit_code == 0, result.output
+    report = (out / "report.md").read_text()
+    assert "Le comité n'a pas répondu." in report
+    assert "0 nouveautés lues sur 4 (0 %)" in report
+    assert "every model of the 'pick' chain failed" in report
+
+
+def test_replay_refuses_to_write_into_the_state(triage_dir: Path) -> None:
+    result = runner.invoke(app_with(), replay_args(triage_dir, triage_dir / "state" / "replay"))
+    assert result.exit_code == 1
+    assert "state" in result.stderr
+    assert not (triage_dir / "state" / "replay").exists()
+
+
+def test_replay_refuses_an_impossible_week(triage_dir: Path, tmp_path: Path) -> None:
+    args = replay_args(triage_dir, tmp_path.parent / f"{tmp_path.name}-replay")
+    result = runner.invoke(app_with(), [a.replace("W41", "W60") for a in args])
+    assert result.exit_code == 2
+    assert "2026-W60" in result.stderr
+
+
+def test_a_second_replay_asks_the_new_jury(triage_dir: Path, tmp_path: Path) -> None:
+    out = tmp_path.parent / f"{tmp_path.name}-replay"
+    runner.invoke(app_with(), replay_args(triage_dir, out))
+    path = triage_dir / "config" / "llm.yaml"
+    prices = "input_usd_per_mtok: 0, output_usd_per_mtok: 0"
+    new = f'  new: {{id: "test:new", {prices}, batch_size: 15}}\n'
+    text = path.read_text().replace("models:\n", f"models:\n{new}")
+    text = text.replace("triage: [m]", "triage: [new, m]").replace("pick: [m]", "pick: [new, m]")
+    path.write_text(text)
+    result = runner.invoke(app_with(), replay_args(triage_dir, out))
+    assert result.exit_code == 0, result.output
+    report = (out / "report.md").read_text()
+    assert "| triage | test:new | 1 |" in report
+    assert "| pick | test:new | 1 |" in report
+
+
+def test_replay_refuses_a_missing_configuration(triage_dir: Path, tmp_path: Path) -> None:
+    out = tmp_path.parent / f"{tmp_path.name}-replay"
+    runner.invoke(app_with(), replay_args(triage_dir, out))
+    args = replay_args(triage_dir, out)
+    args[args.index("--config") + 1] = str(tmp_path / "typo")
+    assert runner.invoke(app_with(), args).exit_code == 2
+    args[args.index("--config") + 1] = str(triage_dir)  # the data directory, not its config/
+    assert runner.invoke(app_with(), args).exit_code == 1

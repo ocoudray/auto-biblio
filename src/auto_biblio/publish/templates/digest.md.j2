@@ -1,5 +1,5 @@
 {%- macro line(item) %}
-- [{{ item.title|md }}]({{ item.url }}){% if item.revenant %} *revient au goût du jour*{% endif %}{% if item.unverified %} *non vérifié*{% endif %}{% if item.note_url %} · [fiche]({{ item.note_url }}){% endif %}
+- [{{ item.title|md }}]({{ item.url }}){% if item.revenant %} *revient au goût du jour*{% endif %}{% if item.unverified %} *non vérifié*{% endif %}{% if item.to_confirm %} *à confirmer*{% endif %}{% if item.note_url %} · [fiche]({{ item.note_url }}){% endif %}
   {{ item.sources|md }}{% if item.item_type %} · {{ item.item_type|md }}{% endif %}
 {%- if item.reason %}<br>
   {{ item.reason|md }}

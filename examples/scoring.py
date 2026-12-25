@@ -4,8 +4,9 @@ Run with `uv run python examples/scoring.py` (no network, no model, no LLM).
 """
 
 from auto_biblio.domain.features import FeatureVector, SourceFamily
+from auto_biblio.domain.ids import ItemId
 from auto_biblio.domain.scoring import prescore
-from auto_biblio.domain.selection import pick_discoveries, preselect
+from auto_biblio.domain.selection import allocate
 from auto_biblio.repo_config.triage import TriageConfig
 
 CONFIG = TriageConfig()
@@ -33,7 +34,7 @@ def candidate(
 
 
 def main() -> None:
-    """Rank a mixed week and print the candidates and discoveries."""
+    """Rank a mixed week and print the candidates, with the places they came through."""
     week = [
         *(candidate(f"arxiv:2410.{i:05}", "paper", 0.80 + i / 100, 0.5) for i in range(12)),
         candidate("url:hn-agent-runtime", "discussion", 0.95, 0.90),
@@ -41,14 +42,11 @@ def main() -> None:
         candidate("gh:acme/game-engine", "repo", 0.10, 0.99),
     ]
     prescores = {f.item_id: prescore(f, CONFIG.weights) for f in week}
-    chosen = preselect(week, prescores, frozenset(), CONFIG)
-    rest = [f for f in week if f.item_id not in chosen]
-    print("Candidates sent to the LLM (best prescore first):")
-    for item_id in chosen:
-        print(f"  {prescores[item_id]:.3f}  {item_id}")
-    print("Discoveries (popular, outside the profile):")
-    for item_id in pick_discoveries(rest, frozenset(), CONFIG):
-        print(f"  {item_id}")
+    impacts = {ItemId("arxiv:2410.00003"): 5}  # what the daily scouting said of one paper
+    places = allocate(week, prescores, impacts, shown=frozenset(), judged=frozenset(), cfg=CONFIG)
+    print("Candidates sent to the jury (place, prescore, item):")
+    for item_id, via in places.items():
+        print(f"  {via:<8} {prescores[item_id]:.3f}  {item_id}")
 
 
 if __name__ == "__main__":

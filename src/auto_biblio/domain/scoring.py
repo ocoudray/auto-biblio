@@ -60,33 +60,49 @@ def relevance(theme_pct: Mapping[ThemeId, float], weights: Mapping[ThemeId, floa
 
 
 def velocity(
-    history: Sequence[Signal], window_start: datetime, now: datetime, first_seen: datetime
+    history: Sequence[Signal],
+    window_start: datetime,
+    now: datetime,
+    *,
+    first_seen: datetime,
+    published_at: datetime | None,
 ) -> float | None:
-    """Measure how fast a signal grew over the window, on a log scale.
+    """Measure how fast a signal grows, per day and on a log scale.
+
+    An item found in the window came with votes nobody saw arrive: they are averaged over the
+    days since its publication, and the growth observed since then counts when it is faster.
+    The stars of a repository of unknown age count only for the growth observed.
 
     Args:
         history: The observations of one signal kind for one item.
         window_start: Start of the window.
         now: End of the window.
         first_seen: When the item was first seen.
+        published_at: When the item was published, if known.
 
     Returns:
-        `log1p(delta) / days`, or None without observation in the window. An item that
-        appeared in the window with a single observation counts its whole value as delta.
+        `log1p(growth per day)`, or None when the window does not tell the growth.
     """
     inside = sorted((s for s in history if s.observed_at >= window_start), key=_observed)
     if not inside:
         return None
-    if len(inside) == 1 and first_seen >= window_start:
-        delta = inside[0].value
-        start = first_seen
-    else:
-        before = [s for s in history if s.observed_at < window_start]
-        first = max(before, key=_observed) if before else inside[0]
-        delta = max(inside[-1].value - first.value, 0)
-        start = max(first.observed_at, window_start)
-    days = max((now - start).total_seconds() / SECONDS_PER_DAY, 1.0)
-    return math.log1p(delta) / days
+    last = inside[-1]
+    before = [s for s in history if s.observed_at < window_start]
+    first = max(before, key=_observed) if before else inside[0]
+    observed_since = max(first.observed_at, window_start)
+    per_day = max(last.value - first.value, 0) / _days(observed_since, now)
+    if published_at is None and last.kind == "gh_stars":
+        # A repository only known through a link: its stars may be years old.
+        if last is first:
+            return None
+    elif first_seen >= window_start:
+        born = min(published_at or first_seen, first_seen)
+        per_day = max(per_day, last.value / _days(born, now))
+    return math.log1p(per_day)
+
+
+def _days(start: datetime, end: datetime) -> float:
+    return max((end - start).total_seconds() / SECONDS_PER_DAY, 1.0)
 
 
 def _observed(signal: Signal) -> datetime:
